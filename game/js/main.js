@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug } from './world.js';
 import { Skier } from './skier.js';
+import { buildProps } from './props.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -40,6 +41,7 @@ sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
 scene.add(sun, sun.target);
 
 buildWorld(scene);
+const props = buildProps(scene);
 
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 12000);
 addEventListener('resize', () => {
@@ -284,6 +286,7 @@ function tick(dt) {
   acc += dt;
   while (acc >= STEP) { skier.step(STEP, inp); acc -= STEP; }
   skier.animate(Math.max(dt, 1 / 240), inp);
+  props.update(dt);
 
   // events from the physics
   for (const e of skier.events.splice(0)) {
@@ -308,7 +311,7 @@ function tick(dt) {
         $('combo').textContent = chain ? `combo x${Math.min(3, 1 + 0.25 * chain).toFixed(2).replace(/0$/, '')}` : '';
       }
     }
-    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; thump(0.8); toast(e.reason === 'Tree' ? 'Tree.' : 'Wipeout', (e.reason === 'Tree' ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
+    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; thump(0.8); const hit = ['Tree', 'Lift tower', 'Rock'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
   }
 
   // tracks + spray while on snow
@@ -357,6 +360,7 @@ function tick(dt) {
   dip = Math.max(0, dip - dt * 2.2); shake *= Math.exp(-7 * dt);
   camera.position.y -= Math.sin(Math.min(1, dip) * Math.PI) * 0.35;
   if (shake > 0.01) { camera.position.x += (Math.random() - 0.5) * shake * 0.18; camera.position.y += (Math.random() - 0.5) * shake * 0.18; }
+  if (sim.cam) { camera.position.set(...sim.cam.c); camera.lookAt(...sim.cam.l); }   // test view: fixed camera
   if (sim.orbit) {   // test view: circle the skier at a fixed distance
     const a = sim.orbit, c = skier.pos;
     camera.position.set(c.x + Math.sin(a) * 3.2, c.y + 1.1, c.z + Math.cos(a) * 3.2); camera.lookAt(c.x, c.y + 0.8, c.z);

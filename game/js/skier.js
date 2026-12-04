@@ -326,10 +326,10 @@ export class Skier {
 
   checkTrees() {
     const t = treeHit(this.pos.x, this.pos.z);
-    if (!t || this.pos.y > ground(t.x, t.z) + 7 * t.s) return;
+    if (!t || this.pos.y > ground(t.x, t.z) + (t.top ?? 7 * t.s)) return;
     const away = V().set(this.pos.x - t.x, 0, this.pos.z - t.z).normalize();
     this.pos.x = t.x + away.x * (t.r + 0.4); this.pos.z = t.z + away.z * (t.r + 0.4);
-    if (this.vel.length() > 6) { this.vel.reflect(away).multiplyScalar(0.25); this.crash('Tree'); }
+    if (this.vel.length() > 6) { this.vel.reflect(away).multiplyScalar(0.25); this.crash(t.kind || 'Tree'); }
     else this.vel.addScaledVector(away, -Math.min(0, this.vel.dot(away)));
   }
 

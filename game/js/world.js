@@ -160,6 +160,7 @@ export function downhillYaw(x, z) {
 
 // ---------- trees (instanced) + collision grid
 export const trees = [];
+export const LIFT_X = 92;   // the chairlift runs straight up the skier's right of the run
 const TGRID = 8, tgrid = new Map();
 function placeTrees() {
   let seed = 7;
@@ -172,6 +173,7 @@ function placeTrees() {
     if (ad < RUN_HALF && glade > 0.72 && (z < 420 || z > 820)) p = 0.08;  // a few lone trees on the run edge
     if (rnd() > p) continue;
     if (z > PARK_Z0 - 30 && z < PARK_Z1 + 30 && ad < RUN_HALF + 4) continue;
+    if (Math.abs(x - LIFT_X) < 10) continue;   // the lift line is cut through the trees
     const s = 0.65 + rnd() * 0.9;
     trees.push({ x, z, s, r: 0.55 * s, rot: rnd() * 6.28, lean: (rnd() - 0.5) * 0.08 });
   }
@@ -182,6 +184,12 @@ function placeTrees() {
   }
 }
 placeTrees();
+// other things you can hit (lift towers, rocks): { x, z, r, top (height above snow), kind }
+export function addObstacle(o) {
+  const key = Math.floor(o.x / TGRID) + ',' + Math.floor(o.z / TGRID);
+  if (!tgrid.has(key)) tgrid.set(key, []);
+  tgrid.get(key).push(o);
+}
 export function treeHit(x, z, rad = 0.35) {
   const gx = Math.floor(x / TGRID), gz = Math.floor(z / TGRID);
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
@@ -205,8 +213,44 @@ function snowTexture() {
   return t;
 }
 
+// Snow detail in the shader: groomer corduroy (fine ridges down the fall line, a seam between each
+// ~4.5 m groomer pass), and ice-crystal glints that twinkle as you move, the way real snow does in sun.
+function snowShader(m) {
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 piste; varying vec2 vPiste; varying vec3 vWorld;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPiste = piste; vWorld = (modelMatrix * vec4(position, 1.)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec2 vPiste; varying vec3 vWorld;
+float h21(vec2 p) { p = mod(p, 512.0); vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  float u = vPiste.y;
+  float fw = fwidth(u * 14.0);                                  // fade the ridges out before they alias
+  float ridge = 0.5 + 0.5 * sin(u * 6.2832 * 14.0);
+  float cord = mix(ridge, 0.5, clamp(fw * 1.6, 0.0, 1.0));
+  float pass = abs(fract(u / 4.5 + 0.5) - 0.5) * 4.5;            // distance to the nearest seam in metres
+  float seam = 1.0 - smoothstep(0.05, 0.22, pass);
+  float g = vPiste.x;
+  diffuseColor.rgb *= 1.0 - g * (0.045 * cord + 0.05 * seam);
+}`)
+      .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+{
+  vec2 cell = floor(vWorld.xz * 30.0);
+  float r = h21(cell);
+  vec3 toCam = normalize(cameraPosition - vWorld);
+  float tw = fract(r * 17.0 + dot(toCam, vec3(9.0, 5.0, 7.0)) * 2.0);
+  float near = 1.0 - smoothstep(3.0, 11.0, length(cameraPosition - vWorld));
+  float glint = step(0.982, r) * smoothstep(0.85, 1.0, tw) * near;
+  gl_FragColor.rgb += vec3(1.0, 0.97, 0.9) * glint * 0.9;
+}`);
+  };
+}
+
 function buildTerrain() {
   const pos = new Float32Array(NX * NZ * 3), col = new Float32Array(NX * NZ * 3), uv = new Float32Array(NX * NZ * 2);
+  const piste = new Float32Array(NX * NZ * 2);
   const groom = new THREE.Color(0.97, 0.975, 1.0), powder = new THREE.Color(0.86, 0.9, 0.97), c = new THREE.Color();
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
     const k = j * NX + i, x = X0 + i * CELL, z = Z0 + j * CELL;
@@ -215,6 +259,8 @@ function buildTerrain() {
     const ad = Math.abs(x - runCenter(z));
     c.copy(groom).lerp(powder, smooth(RUN_HALF - 4, RUN_HALF + 8, ad));
     col.set([c.r, c.g, c.b], k * 3);
+    // groomed amount, and the across-the-run coordinate the groomer's passes follow
+    piste.set([1 - smooth(RUN_HALF - 3, RUN_HALF + 3, ad), x - runCenter(z)], k * 2);
   }
   const idx = new Uint32Array((NX - 1) * (NZ - 1) * 6);
   let p = 0;
@@ -226,10 +272,12 @@ function buildTerrain() {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('piste', new THREE.BufferAttribute(piste, 2));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.computeVertexNormals();
   const tex = snowTexture();
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, bumpMap: tex, bumpScale: 0.6, map: tex });
+  snowShader(m);
   const mesh = new THREE.Mesh(g, m);
   mesh.receiveShadow = true;
   return mesh;
@@ -363,6 +411,7 @@ export function buildSky() {
 }
 
 export const debug = { kickers, runCenter };
+export { terrainHeight, smooth, fbm, X0, X1, Z0, Z1 };
 export function buildWorld(scene) {
   scene.add(buildTerrain(), buildKickers(), buildTrees(), buildMountains());
 }
