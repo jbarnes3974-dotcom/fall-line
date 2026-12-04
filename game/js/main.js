@@ -90,12 +90,13 @@ let padY = false;
 const TRACK_MAX = 5000;
 const trackGeo = new THREE.BufferGeometry();
 trackGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRACK_MAX * 4 * 3), 3));
+{ const nrm = new Float32Array(TRACK_MAX * 4 * 3); for (let i = 1; i < nrm.length; i += 3) nrm[i] = 1; trackGeo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3)); }
 {
   const idx = new Uint32Array(TRACK_MAX * 6);
   for (let i = 0; i < TRACK_MAX; i++) idx.set([i * 4, i * 4 + 2, i * 4 + 1, i * 4 + 1, i * 4 + 2, i * 4 + 3], i * 6);
   trackGeo.setIndex(new THREE.BufferAttribute(idx, 1));
 }
-const tracks = new THREE.Mesh(trackGeo, new THREE.MeshLambertMaterial({ color: 0xa9b8cc, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+const tracks = new THREE.Mesh(trackGeo, new THREE.MeshLambertMaterial({ color: 0xa3b5cc, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
 tracks.frustumCulled = false; tracks.receiveShadow = true;
 scene.add(tracks);
 let trackHead = 0, lastTrack = null;
@@ -193,8 +194,9 @@ function trickName(e) {
   if (e.flips) parts.push(e.flips > 0 ? 'Frontflip' : 'Backflip');
   if (e.spin >= 180) parts.push(String(e.spin));
   if (e.grabs.length) parts.push(e.grabs.join(' to ') + ' grab');
-  if (!parts.length) return e.air > 1.0 ? 'Big air' : 'Straight air';
-  return parts.join(' · ');
+  if (!parts.length) parts.push(e.air > 1.0 ? 'Big air' : 'Straight air');
+  if (e.fromSwitch) parts.unshift('Switch');
+  return parts.join(' · ') + (e.switch && !e.fromSwitch ? ', riding switch' : '');
 }
 // points: time in the air and distance, plus rotation and grabs held, scaled by how you landed
 let runScore = 0, chain = 0, lastLandAt = -99, best = 0;
@@ -312,10 +314,10 @@ function tick(dt) {
   // tracks + spray while on snow
   if (skier.mode === 'ground' && dt > 0) {
     const [a, b, f, s] = skier.skiPoints();
-    const skid = skier.p.brake > 0.3 || skier.slip > 0.35;
+    const skid = skier.p.brake > 0.3, tw = 0.05 + skier.p.pizza * 0.05;
     if (!lastTrack) lastTrack = [a, b];
     if (a.distanceTo(lastTrack[0]) > 0.5) {
-      if (a.distanceTo(lastTrack[0]) < 4) { addTrack(lastTrack[0], a, skid ? 0.35 : 0.045); if (!skid) addTrack(lastTrack[1], b, 0.045); }
+      if (a.distanceTo(lastTrack[0]) < 4) { addTrack(lastTrack[0], a, skid ? 0.28 : tw); if (!skid) addTrack(lastTrack[1], b, tw); }
       lastTrack = [a, b];
     }
     const sp = skier.speed;
@@ -339,7 +341,7 @@ function tick(dt) {
   // camera: chase behind the direction of travel, keep above the snow
   const sp = skier.speed;
   const travel = new THREE.Vector3(skier.vel.x, 0, skier.vel.z);
-  const want = sp > 2.5 && skier.mode !== 'crash' ? travel.normalize() : skier.mode === 'air' ? camDir.clone() : skier.forward;
+  const want = sp > 2.5 && skier.mode !== 'crash' ? travel.normalize() : skier.mode === 'air' ? camDir.clone() : skier.forward.multiplyScalar(skier.switch ? -1 : 1);
   camDir.lerp(want, 1 - Math.exp(-(skier.mode === 'air' ? 0.6 : 3.5) * dt)).normalize();
   const dist = (camFar ? 12 : 4.6) + sp * 0.035, height = (camFar ? 5 : 1.8) + sp * 0.015;
   const target = skier.pos.clone().addScaledVector(camDir, -dist); target.y = skier.pos.y + height;

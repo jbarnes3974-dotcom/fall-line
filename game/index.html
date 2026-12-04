@@ -20,7 +20,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#d3e2f0;font:16px/1.5 
 
 #intro,#pause{position:fixed;inset:0;display:flex;align-items:center;padding:max(4vw,16px);background:linear-gradient(90deg,rgba(31,44,69,.55),rgba(31,44,69,0) 70%)}
 #intro[hidden],#pause[hidden]{display:none}
-.card{width:min(430px,100%);max-height:calc(100vh - 32px);overflow:auto;background:var(--cream);border-radius:6px;box-shadow:0 18px 50px rgba(15,22,38,.35);overflow:hidden}
+.card{width:min(430px,100%);max-height:calc(100vh - 32px);overflow:auto;background:var(--cream);border-radius:6px;box-shadow:0 18px 50px rgba(15,22,38,.35)}
 .card header{background:var(--navy);color:var(--cream);padding:22px 26px 18px;position:relative}
 .card header::after{content:"";position:absolute;left:0;right:0;bottom:-10px;height:10px;background:linear-gradient(var(--mustard) 0 50%,var(--rust) 50%)}
 .card h1{margin:0;font-size:clamp(44px,9vw,64px);letter-spacing:.5px}
@@ -71,13 +71,14 @@ button:disabled{background:#8b8f99;cursor:progress}
     <header><h1 class="big">Fall Line</h1><p>Movement test on a practice hill. Crested Butte comes next.</p></header>
     <div class="body">
       <dl class="keys">
-        <dt><kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd></dt><dd>Carve left and right</dd>
-        <dt><kbd>W</kbd> or <kbd>↑</kbd></dt><dd>Tuck for speed (skate when slow)</dd>
-        <dt><kbd>S</kbd> or <kbd>↓</kbd></dt><dd>Hockey stop and slow down</dd>
+        <dt><kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd></dt><dd>Carve left and right (works on the jumps too)</dd>
+        <dt><kbd>W</kbd> or <kbd>↑</kbd></dt><dd>Skate when stopped, pole when slow, tuck when fast</dd>
+        <dt><kbd>S</kbd> or <kbd>↓</kbd></dt><dd>Pizza when slow, hockey stop when fast</dd>
         <dt><kbd>Space</kbd></dt><dd>Hold to load, let go to pop</dd>
-        <dt>Spins</dt><dd>Hold left or right up the takeoff to wind up, and you spin that way off the lip</dd>
-        <dt>Flips</dt><dd>Hold <kbd>Space</kbd> up a kicker, then hold up or down as you pop off the lip</dd>
-        <dt>In the air</dt><dd><kbd>Shift</kbd> grab (rotate faster), hold the other way to slow down</dd>
+        <dt>Spins</dt><dd>In the air, hold left or right to spin. Let go and you line up for the landing</dd>
+        <dt>Flips</dt><dd>Off a jump, press up (front) or down (back) in the air</dd>
+        <dt><kbd>Shift</kbd></dt><dd>Grab in the air (you rotate a bit faster)</dd>
+        <dt>Switch</dt><dd>Land a 180 and you ride backwards. Spin again, or slow down and press up to turn around</dd>
       </dl>
       <div class="load"><div id="loadbar"></div></div>
       <button id="go" disabled>Loading the skier…</button>

@@ -80,12 +80,12 @@ function terrainHeight(x, z) {
 // Each jump is a takeoff ramp, a flat table, a rounded knuckle and a landing slope steeper than the hill.
 // Sizes were picked by simulating flights so that a wide band of approach speeds lands on the landing
 // with an "equivalent fall height" under about 1.2 m (riders' legs can absorb about 1.5 m).
-//   small : 24-43 km/h, 0.45-1.1 s of air     medium: 35-51 km/h, 0.65-1.3 s     large: 45-58 km/h, 0.8-1.4 s
+// They're sized like a real resort park's small, medium and large line (lips 1.2-2 m, gaps 2-5.5 m).
 export const kickers = [];
 const SIZES = {
-  S: { H: 2.0, alpha: 18, D: 3, land: 26, W: 7 },
-  M: { H: 2.6, alpha: 18, D: 6, land: 26, W: 8 },
-  L: { H: 2.8, alpha: 18, D: 10, land: 26, W: 9 },
+  S: { H: 1.2, alpha: 16, D: 2, land: 24, W: 7 },
+  M: { H: 1.6, alpha: 16, D: 3.5, land: 24, W: 8 },
+  L: { H: 2.0, alpha: 16, D: 5.5, land: 24, W: 9 },
 };
 const PARK_SLOPE = 0.30, KNUCKLE = 1.5;
 function addKicker(z, off, size) {
