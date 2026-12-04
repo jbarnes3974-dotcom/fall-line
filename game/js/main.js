@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug } from './world.js';
+import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug, LIFT_X } from './world.js';
 import { Skier } from './skier.js';
 import { buildProps } from './props.js';
 import { Crowd } from './npc.js';
+import { Sound } from './audio.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -60,7 +61,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyR' && state === 'ride') respawn();
   if (e.code === 'KeyC') camFar = !camFar;
   if (e.code === 'KeyT') { showTricks = !showTricks; toast(showTricks ? 'Trick names on' : 'Trick names off'); }
-  if (e.code === 'KeyM') { muted = !muted; toast(muted ? 'Sound off' : 'Sound on'); }
+  if (e.code === 'KeyM') { sound.muted = !sound.muted; toast(sound.muted ? 'Sound off' : 'Sound on'); }
   if (e.code === 'Escape' || e.code === 'KeyP') togglePause();
   if ((e.code === 'Enter' || e.code === 'Space') && state !== 'ride') start();
 });
@@ -157,44 +158,8 @@ function updateSpray(dt) {
   sprayGeo.attributes.position.needsUpdate = true;
 }
 
-// ---------------------------------------------------------------- sound: wind and edge noise, made on the fly
-let audio = null, muted = false;
-function initAudio() {
-  if (audio) return;
-  try {
-    const ctx = new AudioContext(), len = ctx.sampleRate * 2, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < len; i++) { last = last * 0.97 + (Math.random() * 2 - 1) * 0.03; d[i] = last * 6 + (Math.random() * 2 - 1) * 0.15; }
-    const chain = (type, f, q) => {
-      const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true;
-      const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
-      const g = ctx.createGain(); g.gain.value = 0;
-      s.connect(fl).connect(g).connect(ctx.destination); s.start();
-      return { g, fl };
-    };
-    audio = { ctx, buf, wind: chain('bandpass', 500, 0.6), edge: chain('highpass', 2400, 0.7) };
-  } catch (e) { audio = null; }
-}
-function thump(strength) {   // landing: a low thud plus a short snow crunch
-  if (!audio || muted) return;
-  const { ctx } = audio, t = ctx.currentTime;
-  const o = ctx.createOscillator(), og = ctx.createGain();
-  o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.18);
-  og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.5 * strength + 0.05, t + 0.01); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
-  o.connect(og).connect(ctx.destination); o.start(t); o.stop(t + 0.3);
-  const n = ctx.createBufferSource(); n.buffer = audio.buf;
-  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 0.8;
-  const ng = ctx.createGain(); ng.gain.setValueAtTime(0.35 * strength + 0.05, t); ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
-  n.connect(f).connect(ng).connect(ctx.destination); n.start(t, Math.random()); n.stop(t + 0.25);
-}
-function updateAudio(sk) {
-  if (!audio) return;
-  const t = audio.ctx.currentTime, sp = sk.speed, on = muted || state !== 'ride' ? 0 : 1;
-  audio.wind.g.gain.setTargetAtTime(on * clamp(sp / 30, 0, 1) ** 1.5 * 0.5, t, 0.15);
-  audio.wind.fl.frequency.setTargetAtTime(350 + sp * 22, t, 0.2);
-  const scrape = sk.mode === 'ground' ? clamp(sk.slip * 1.5 + sk.p.brake + Math.abs(sk.p.lean) * 0.25, 0, 1) * clamp(sp / 10, 0, 1) : 0;
-  audio.edge.g.gain.setTargetAtTime(on * scrape * 0.22, t, 0.06);
-}
+// ---------------------------------------------------------------- sound (all synthesised, see audio.js)
+const sound = new Sound();
 
 // ---------------------------------------------------------------- HUD
 let showTricks = true;
@@ -253,7 +218,7 @@ function snapCamera() {
 }
 function start() {
   if (state === 'loading') return;
-  initAudio(); audio?.ctx.resume?.();
+  sound.init(); sound.resume();
   $('intro').hidden = true; $('pause').hidden = true;
   state = 'ride'; last = performance.now();
 }
@@ -285,7 +250,7 @@ const STEP = 1 / 120;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
 const sim = (window.__sim = { mult: 1, fixed: 0 });
-window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, camera, ...debug, ground, tick: dt => tick(dt) };
+window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, sound, camera, ...debug, ground, tick: dt => tick(dt) };
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -323,7 +288,7 @@ function tick(dt) {
         for (let i = 0; i < 3; i++) emit(p, new THREE.Vector3().copy(skier.vel).multiplyScalar(0.3).addScaledVector(s, side * (2 + 3 * k)).setY(1.5 + 2.5 * k), Math.round(8 + 18 * k), 1.6);
       }
       shake = Math.max(shake, 0.25 + 0.75 * k); dip = 0.25 + 0.5 * k;
-      thump(0.3 + 0.7 * k);
+      sound.thump(0.3 + 0.7 * k);
       const isTrick = e.spin >= 180 || e.flips || e.grabs.length || e.grind;
       if (e.air >= 0.55 || isTrick) {
         const { pts, mult } = scoreTrick(e, performance.now() / 1000);
@@ -331,13 +296,14 @@ function tick(dt) {
         const where = e.where === 'cased' ? 'cased the table' : e.where === 'overshot' ? 'overshot the landing' : e.where === 'sweet' ? 'sweet spot' : '';
         const detail = [`+${pts}${mult > 1 ? ` (combo x${mult.toFixed(2).replace(/0$/, '')})` : ''}`, landed + (where ? `, ${where}` : ''), `${e.air.toFixed(1)} s`, `${Math.round(e.dist)} m`].join(' · ');
         if (showTricks) toast(trickName(e), detail, 2200);
+        if (e.quality !== 'sketchy') sound.ding(e.quality);
         if (e.quality === 'stomped' && e.air > 0.7) slowmo = 0.16;   // a beat of slow motion on a stomped landing
         $('score').textContent = runScore.toLocaleString();
         $('combo').textContent = chain ? `combo x${Math.min(3, 1 + 0.25 * chain).toFixed(2).replace(/0$/, '')}` : '';
       }
     }
-    if (e.type === 'grind') { thump(0.25); if (showTricks) toast(e.name, 'on the ' + e.feature + ' · balance with ← →', 900); }
-    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; thump(0.8); const hit = ['Tree', 'Lift tower', 'Rock'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
+    if (e.type === 'grind') { sound.clack(e.feature === 'rail'); if (showTricks) toast(e.name, 'on the ' + e.feature + ' · balance with ← →', 900); }
+    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; sound.crash(); const hit = ['Tree', 'Lift tower', 'Rock'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
   }
 
   // tracks + spray while on snow
@@ -400,6 +366,6 @@ function tick(dt) {
   if (onRail) { const b = clamp(-skier.bal, -1, 1); $('balance').firstChild.style.left = (50 + b * 50) + '%'; $('balance').firstChild.style.background = Math.abs(b) > 0.7 ? 'var(--rust)' : 'var(--mustard)'; }
   $('bar').style.width = clamp((1 - (skier.pos.z - START_Z) / (END_Z - START_Z)) * 100, 0, 100) + '%';
   $('alt').textContent = Math.round(skier.pos.y - ground(runCenter(END_Z), END_Z) + 10);
-  updateAudio(skier);
+  sound.update(dt, skier, state === 'ride', Math.abs(skier.pos.x - LIFT_X));
 }
 requestAnimationFrame(frame);

@@ -276,7 +276,7 @@ function buildPoles(group) {
 }
 
 function buildRocks(group) {
-  const base = new THREE.IcosahedronGeometry(1, 1).toNonIndexed();
+  const base = new THREE.IcosahedronGeometry(1, 1);   // already one vertex per corner
   const p = base.attributes.position;
   for (let i = 0; i < p.count; i++) {   // lumpy, flat-bottomed
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i), n = 0.8 + 0.4 * Math.abs(Math.sin(x * 3.1 + z * 2.3 + y));
