@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug, LIFT_X } from './world.js';
+import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug, LIFT_X, PARK_Z0, MOGULS } from './world.js';
 import { Skier } from './skier.js';
 import { buildProps } from './props.js';
 import { Crowd } from './npc.js';
+import { buildCourse, fmtTime, COURSE } from './course.js';
+import { Challenges, CHALLENGES } from './challenges.js';
 import { Sound } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -44,6 +46,7 @@ scene.add(sun, sun.target);
 
 buildWorld(scene);
 const props = buildProps(scene);
+const course = buildCourse(scene);
 
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 12000);
 addEventListener('resize', () => {
@@ -209,6 +212,21 @@ function trickName(e) {
   if (e.fromSwitch) parts.unshift('Switch');
   return parts.join(' · ') + (e.switch && !e.fromSwitch ? ', riding switch' : '');
 }
+// challenges: a small note slides up from the bottom when one is ticked
+let noteTimer = 0;
+function note(text) {
+  const el = $('note'); el.textContent = text; el.classList.add('on');
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => el.classList.remove('on'), 3200);
+}
+const challenges = new Challenges((c, n, of) => { note(`Challenge done: ${c.name}  ·  ${n}/${of}`); sound.ding('stomped'); renderChallenges(); });
+function renderChallenges() {
+  const ul = $('chal'); if (!ul) return;
+  ul.innerHTML = '';
+  for (const c of CHALLENGES) { const li = document.createElement('li'); li.textContent = c.name; if (challenges.done.has(c.id)) li.className = 'done'; ul.appendChild(li); }
+  $('chalCount').textContent = `${challenges.count}/${CHALLENGES.length}`;
+  const b = course.state.best; $('gsBest').textContent = b ? fmtTime(b) : 'none yet';
+}
+renderChallenges();
 // points: time in the air and distance, plus rotation and grabs held, scaled by how you landed
 let runScore = 0, chain = 0, lastLandAt = -99, best = 0;
 try { best = +localStorage.getItem('fall-line-best') || 0; } catch (e) {}
@@ -230,12 +248,12 @@ function scoreTrick(e, now) {
 let skier = null, state = 'loading', camFar = false;
 const camDir = new THREE.Vector3(0, 0, 1), camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 
-function respawn() {
+function respawn(z = START_Z, dx = 0) {
   runScore = 0; chain = 0;
   if ($('score')) { $('score').textContent = '0'; $('combo').textContent = ''; }
-  const z = START_Z;
-  skier.reset(runCenter(z), z);
+  skier.reset(runCenter(z) + dx, z);
   lastTrack = null;
+  course.reset(); challenges.resetRun(); $('race').classList.remove('on');
   snapCamera();
 }
 function snapCamera() {
@@ -250,11 +268,14 @@ function start() {
   state = 'ride'; last = performance.now(); document.body.classList.add('riding');
 }
 function togglePause() {
-  if (state === 'ride') { state = 'paused'; $('pause').hidden = false; document.body.classList.remove('riding'); }
+  if (state === 'ride') { state = 'paused'; renderChallenges(); $('pause').hidden = false; document.body.classList.remove('riding'); }
   else if (state === 'paused') start();
 }
 $('go').addEventListener('click', start);
 $('resume').addEventListener('click', start);
+// drop-in points: skip straight to a part of the hill
+const DROPS = { top: [START_Z, 0], park: [PARK_Z0 - 50, 0], moguls: [MOGULS.z0 - 20, runCenter(MOGULS.z0 + 10) + 17 - runCenter(MOGULS.z0 - 20)], gates: [COURSE.start - 40, 0] };
+for (const b of document.querySelectorAll('.drop button')) b.addEventListener('click', () => { if (!skier) return; respawn(...DROPS[b.dataset.z]); start(); });
 
 import('../models/skier-model.js').then(({ default: b64 }) => {
   $('loadbar').style.width = '70%';
@@ -347,7 +368,8 @@ function tick(dt) {
       }
     }
     if (e.type === 'grind') { sound.clack(e.feature === 'rail'); if (showTricks) toast(e.name, 'on the ' + e.feature + ' · balance with ← →', 900); }
-    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; sound.crash(); const hit = ['Tree', 'Lift tower', 'Rock'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
+    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; sound.crash(); const hit = ['Tree', 'Lift tower', 'Rock', 'Banner post'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
+    challenges.event(e, { chain, runScore });
   }
 
   // tracks + spray while on snow
@@ -366,6 +388,28 @@ function tick(dt) {
     }
   } else lastTrack = null;
   updateSpray(dt);
+
+  // gate course timing
+  if (dt > 0) {
+    for (const e of course.update(dt, skier)) {
+      if (e.type === 'start') { $('race').classList.add('on'); sound.beep(); }
+      if (e.type === 'knock') sound.clack(false);
+      if (e.type === 'miss') toast('Missed gate ' + e.n, 'the run will not count for a best time', 1200);
+      if (e.type === 'finish') {
+        const d = e.prev ? e.t - e.prev : 0;
+        const vs = e.prev ? ` · best ${fmtTime(e.prev)} (${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)})` : '';
+        toast(e.clean ? (e.isBest ? 'New best ' : 'Finish ') + fmtTime(e.t) : 'Finish ' + fmtTime(e.t),
+          e.clean ? (e.isBest && e.prev ? `beat ${fmtTime(e.prev)} by ${(-d).toFixed(2)} s` : e.isBest ? 'first clean run, now beat it' : vs.slice(3)) : `missed ${e.missed} gate${e.missed > 1 ? 's' : ''}, no best time`, 3200);
+        if (e.clean) sound.ding('stomped');
+        challenges.event(e, {});
+        setTimeout(() => $('race').classList.remove('on'), 3000);
+      }
+    }
+    const cs = course.state;
+    if (cs.racing) $('race').textContent = `${fmtTime(cs.t)}  ·  gate ${Math.min(cs.next + 1, 11)}/11${cs.missed ? `  ·  ${cs.missed} missed` : ''}`;
+    else if (!$('race').classList.contains('on')) $('race').textContent = '';
+    if (riding) challenges.frame(skier, dt);
+  }
 
   // bottom of the run: ride the lift back up
   if (riding && skier.pos.z > END_Z && liftT === 0) {

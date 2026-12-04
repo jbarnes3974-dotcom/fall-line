@@ -8,7 +8,7 @@ let seed = 11;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
 // paint a geometry one flat colour (as a vertex colour) so many parts can share one material
-function tint(g, hex) {
+export function tint(g, hex) {
   g = g.index ? g.toNonIndexed() : g;
   const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
@@ -16,7 +16,7 @@ function tint(g, hex) {
   if (g.attributes.uv) g.deleteAttribute('uv');
   return g;
 }
-const painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.1 });
+export const painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.1 });
 
 // ---------------------------------------------------------------- chairlift
 // A fixed-grip quad like most of the lifts at Crested Butte: steel towers every ~55 m, the uphill
@@ -183,7 +183,7 @@ function updateLift(dt) {
 }
 
 // ---------------------------------------------------------------- signs
-function signTexture(draw, w = 512, h = 256) {
+export function signTexture(draw, w = 512, h = 256) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   const paint = () => { const g = c.getContext('2d'); g.clearRect(0, 0, w, h); draw(g, w, h); t.needsUpdate = true; };
@@ -191,7 +191,7 @@ function signTexture(draw, w = 512, h = 256) {
   if (document.fonts) document.fonts.ready.then(paint);   // redraw once the poster font has loaded
   return t;
 }
-const FONT = '"Big Shoulders Display", Impact, sans-serif';
+export const FONT = '"Big Shoulders Display", Impact, sans-serif';
 
 function signBoard(tex, w, h, postH, x, z, faceYaw, posts = 2) {
   const g = new THREE.Group();

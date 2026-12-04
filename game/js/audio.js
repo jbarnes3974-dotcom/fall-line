@@ -86,6 +86,7 @@ export class Sound {
     const v = quality === 'stomped' ? 0.09 : 0.05;
     this.tone(880, v, 0.5, 0, 'sine'); this.tone(quality === 'stomped' ? 1320 : 1108, v, 0.6, 0.09, 'sine');
   }
+  beep() { if (this.ctx && !this.muted) this.tone(1760, 0.07, 0.18, 0, 'square'); }   // start-wand timing beep
   step(v) { if (this.ctx && !this.muted) this.burst(this.white, 'bandpass', 1500 + Math.random() * 500, 1.1, 0.12 * v + 0.03, 0.09); }
   plant() { if (this.ctx && !this.muted) { this.burst(this.white, 'highpass', 3500, 0.8, 0.06, 0.05); this.burst(this.brown, 'lowpass', 700, 0.7, 0.06, 0.08); } }
   whoosh() { if (this.ctx && !this.muted) this.burst(this.white, 'bandpass', 600, 0.8, 0.08, 0.4, 0, 1800); }

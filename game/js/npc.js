@@ -82,9 +82,11 @@ export class Crowd {
     } else if (inPark) lane = npc.side * (RUN_HALF - 9);   // everyone else skis the sides of the park
     const inBumps = z > MOGULS.z0 - 40 && z < MOGULS.z1 + 5;
     if (inBumps) lane = -16;   // the groomed side, away from the mogul field
+    const inCourse = z > 1190 && z < 1505;
+    if (inCourse) lane = npc.side * 21;   // around the race course, not through the gates
     const straight = npc.kind === 'park' && inPark;
     if (npc.useJibs && inPark && z < 735 && sp > 8.5) inp.brake = true;
-    const amp = straight ? 0 : inPark || inBumps ? 3 : st.amp * (sp > st.speed ? 1.25 : 1);
+    const amp = straight ? 0 : inPark || inBumps ? 3 : inCourse ? 4 : st.amp * (sp > st.speed ? 1.25 : 1);
     const zt = z + look;
     const tx = runCenter(zt) + lane + amp * Math.sin((zt / st.period) * Math.PI + npc.phase);
     // steer toward that point; the direction of travel is what matters, switch or not
