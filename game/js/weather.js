@@ -57,8 +57,9 @@ const DAY = {
 };
 
 export class Weather {
-  constructor({ scene, sky, sun, hemi, renderer }) {
+  constructor({ scene, sky, sun, hemi, renderer, far = 2600 }) {
     Object.assign(this, { scene, sky, sun, hemi, renderer });
+    DAY.bluebird.far = far;   // the real mountain shows the peaks around it, kilometres away
     this.pts = flakes(); scene.add(this.pts);
     this.t = 0; this.k = 0;
     let saved = 'bluebird';

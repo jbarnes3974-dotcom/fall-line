@@ -3,6 +3,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+// which mountain: the practice hill (default) or the real Crested Butte (?map=cb). Crested Butte's data
+// loads here, before anything else runs, and the physics functions below hand off to it.
+export const MAP = new URLSearchParams(location.search).get('map') === 'cb' ? 'cb' : 'practice';
+export const CB = MAP === 'cb' ? await import('./cb.js').then(m => m.loadCB(p => { const b = document.getElementById('loadbar'); if (b) b.style.width = Math.round(p * 60) + '%'; })) : null;
+
 export const PAL = { mustard: 0xd9971f, rust: 0xb4442a, navy: 0x1f2c45, cream: 0xefe4cc };
 
 const X0 = -260, X1 = 260, Z0 = -60, Z1 = 1640, CELL = 2.5;
@@ -133,13 +138,14 @@ function kickerAt(x, z) {
 }
 // which jump (if any) a point is on or just past, for landing feedback
 export function jumpInfo(x, z) {
+  if (CB) return null;
   for (const k of kickers) {
     const [u, v] = kickerLocal(k, x, z);
     if (Math.abs(v) <= k.W / 2 + 3 && u >= -2 && u <= k.L + 25) return { k, u, zone: jumpZone(k, u) };
   }
   return null;
 }
-export const onKicker = (x, z) => { const k = kickerAt(x, z); return !!k && k[1] <= k[0].Lt + 0.5; };
+export const onKicker = (x, z) => { if (CB) return false; const k = kickerAt(x, z); return !!k && k[1] <= k[0].Lt + 0.5; };
 
 // ---------- jibs: a ride-on box and a rail in the middle lane
 // Real park features: boxes ~0.5 m wide, rails a ~5 cm tube, both 0.4-0.6 m off the snow, with a snow
@@ -157,6 +163,7 @@ function addJib(z, off, type, len, h) {
 addJib(492, 0, 'box', 8, 0.45);
 addJib(606, 0, 'rail', 9, 0.55);
 addJib(712, 0, 'box', 12, 0.45);
+if (CB) { kickers.length = 0; jibs.length = 0; }   // no park on the real mountain (yet)
 export function jibLocal(j, x, z) {
   const rx = x - j.x, rz = z - j.z;
   return [rx * j.ux + rz * j.uz, -rx * j.uz + rz * j.ux];
@@ -193,10 +200,12 @@ function mogulAt(x, z) {
 export const mogulHeight = (x, z) => { const m = mogulAt(x, z); return m ? m[0] : 0; };
 // how deep and soft the snow is: 0 on the groomed run, 1 in the untracked powder off the sides
 export function powderAt(x, z) {
+  if (CB) return CB.powderAt(x, z);
   const ad = Math.abs(x - runCenter(z));
   return smooth(RUN_HALF - 1, RUN_HALF + 7, ad);
 }
 export function ground(x, z) {
+  if (CB) return CB.ground(x, z);
   const k = kickerAt(x, z);
   const r = k ? null : rampAt(x, z);
   const m = k ? null : mogulAt(x, z);
@@ -204,6 +213,7 @@ export function ground(x, z) {
 }
 const _n = new THREE.Vector3();
 export function normal(x, z, out = _n) {
+  if (CB) return CB.normal(x, z, out);
   const e = 0.6;
   let gx = (terrainHeight(x + e, z) - terrainHeight(x - e, z)) / (2 * e);
   let gz = (terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
@@ -254,6 +264,7 @@ export function addObstacle(o) {
   tgrid.get(key).push(o);
 }
 export function treeHit(x, z, rad = 0.35) {
+  if (CB) return CB.treeHit(x, z, rad);
   const gx = Math.floor(x / TGRID), gz = Math.floor(z / TGRID);
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
     const list = tgrid.get((gx + a) + ',' + (gz + b));
@@ -263,7 +274,7 @@ export function treeHit(x, z, rad = 0.35) {
 }
 
 // ---------- scene building
-function snowTexture() {
+export function snowTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d'), img = g.createImageData(256, 256);
   for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
@@ -279,15 +290,15 @@ function snowTexture() {
 // Snow detail in the shader: groomer corduroy (fine ridges down the fall line, a seam between each
 // ~4.5 m groomer pass), and ice-crystal glints that twinkle as you move, the way real snow does in sun.
 export const snowFx = { glint: { value: 1 } };   // weather turns the sparkle down under cloud
-function snowShader(m) {
+export function snowShader(m) {
   m.onBeforeCompile = sh => {
     sh.uniforms.uGlint = snowFx.glint;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 piste; varying vec2 vPiste; varying vec3 vWorld;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPiste = piste; vWorld = (modelMatrix * vec4(position, 1.)).xyz;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 piste; attribute float canopy; varying vec2 vPiste; varying vec3 vWorld; varying float vCanopy;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPiste = piste; vCanopy = canopy; vWorld = (modelMatrix * vec4(position, 1.)).xyz;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-varying vec2 vPiste; varying vec3 vWorld; uniform float uGlint;
+varying vec2 vPiste; varying vec3 vWorld; varying float vCanopy; uniform float uGlint;
 float h21(vec2 p) { p = mod(p, 512.0); vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
@@ -299,6 +310,8 @@ float h21(vec2 p) { p = mod(p, 512.0); vec3 q = fract(vec3(p.xyx) * 0.1031); q +
   float seam = 1.0 - smoothstep(0.05, 0.22, pass);
   float g = vPiste.x;
   diffuseColor.rgb *= 1.0 - g * (0.045 * cord + 0.05 * seam);
+  // forest seen from a distance: the canopy, not the snow under it (up close the real trees are drawn instead)
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.09, 0.13, 0.11), vCanopy * smoothstep(150.0, 600.0, length(cameraPosition - vWorld)) * 0.85);
 }`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
 {
@@ -421,7 +434,7 @@ function buildKickers() {
   return group;
 }
 
-function treeGeometry() {
+export function treeGeometry() {
   const parts = [];
   const green = new THREE.Color(0x1f3b2e), dark = new THREE.Color(0x15291f), snowC = new THREE.Color(0xeef3fa), bark = new THREE.Color(0x4a3428);
   const paint = (g, fn) => {
@@ -580,6 +593,7 @@ function buildMoguls(mat) {
 export const debug = { kickers, runCenter, jibs };
 export { terrainHeight, smooth, fbm, X0, X1, Z0, Z1 };
 export function buildWorld(scene) {
+  if (CB) return;   // cbscene.js builds the real mountain
   const terrain = buildTerrain();
   scene.add(terrain, buildMoguls(terrain.material), buildKickers(), buildJibs(), buildTrees(), buildMountains());
 }

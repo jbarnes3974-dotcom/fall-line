@@ -40,7 +40,10 @@ button:disabled{background:#8b8f99;cursor:progress}
 #hud .big{font-size:64px}
 #hud .unit{font:600 15px Barlow,sans-serif;opacity:.9;margin-left:4px}
 .run{width:180px;height:5px;background:rgba(255,255,255,.35);border-radius:3px;margin-top:8px;overflow:hidden}#bar{height:100%;background:var(--mustard)}
-#hud .alt{font-size:13px;margin-top:4px;opacity:.9}
+#hud .alt{font-size:13px;margin-top:4px;opacity:.9}#hud .alt b{font-weight:600}
+.cb .run{display:none}.cb #hud .alt{font-size:15px}
+#hud i{display:inline-block;width:12px;height:12px;margin-right:2px;vertical-align:-1px}.dg{background:#2f9a55;border-radius:50%}.db{background:#2f5fa8}.dk{background:#111;transform:rotate(45deg) scale(.85)}
+.mode{display:block;text-align:center;margin-top:12px;font-weight:600;color:var(--navy)}
 #tally{position:fixed;right:max(2.5vw,14px);top:max(2.5vw,14px);color:#fff;text-align:right;text-shadow:0 1px 8px rgba(15,22,38,.45);pointer-events:none;display:flex;flex-direction:column;align-items:flex-end}
 #tally .lbl{font-size:13px;opacity:.9}#tally .big{font-size:40px}#combo{font:600 15px Barlow,sans-serif;color:var(--mustard);min-height:1.2em}
 #hint{position:fixed;right:max(2.5vw,14px);bottom:max(2.5vw,14px);color:#fff;font-size:13px;text-shadow:0 1px 6px rgba(15,22,38,.5);text-align:right;pointer-events:none}
@@ -85,7 +88,7 @@ button:disabled{background:#8b8f99;cursor:progress}
 
 <div id="tally"><span class="lbl">Run score</span><span class="big" id="score">0</span><span id="combo"></span></div>
 <div id="hud"><span class="big" id="speed">0</span><span class="unit">km/h</span>
-  <div class="run"><div id="bar"></div></div><div class="alt"><span id="alt">0</span> m above the base</div></div>
+  <div class="run"><div id="bar"></div></div><div class="alt" id="altline"><span id="alt">0</span> m above the base</div></div>
 <div id="hint">R back to top · C camera · T trick names · M sound · Esc pause</div>
 <div id="callout"><b></b><small></small></div>
 <div id="touch" aria-hidden="true">
@@ -123,6 +126,7 @@ button:disabled{background:#8b8f99;cursor:progress}
       </dl>
       <div class="load"><div id="loadbar"></div></div>
       <button id="go" disabled>Loading the skier…</button>
+      <a class="mode" id="mode" href="?map=cb">Or ski Crested Butte, Colorado (beta) →</a>
       <p class="sub">The park is about a quarter of the way down: small jumps on the left, medium on the right, rails and a large jump in the middle. Below it on the left is a mogul field, then a timed giant slalom course, and off either side of the run is deep, slow powder. Pause for a list of challenges. Speed matters: too slow and you land on the table, too fast and you fly past the landing. A controller works too.</p>
     </div>
   </div>

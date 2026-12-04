@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug, LIFT_X, PARK_Z0, MOGULS } from './world.js';
+import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug, LIFT_X, PARK_Z0, MOGULS, CB } from './world.js';
+import { buildCB } from './cbscene.js';
 import { Skier } from './skier.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { buildProps } from './props.js';
@@ -47,9 +48,11 @@ sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
 scene.add(sun, sun.target);
 
 buildWorld(scene);
-const props = buildProps(scene);
-const course = buildCourse(scene);
-const weather = new Weather({ scene, sky, sun, hemi, renderer });
+// the real mountain (?map=cb) or the practice hill with its park, course and other skiers
+const cbs = CB ? buildCB(scene, CB) : null;
+const props = CB ? null : buildProps(scene);
+const course = CB ? null : buildCourse(scene);
+const weather = new Weather({ scene, sky, sun, hemi, renderer, far: CB ? 9000 : 2600 });
 
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 12000);
 addEventListener('resize', () => {
@@ -234,7 +237,7 @@ function renderChallenges() {
   ul.innerHTML = '';
   for (const c of CHALLENGES) { const li = document.createElement('li'); li.textContent = c.name; if (challenges.done.has(c.id)) li.className = 'done'; ul.appendChild(li); }
   $('chalCount').textContent = `${challenges.count}/${CHALLENGES.length}`;
-  const b = course.state.best; $('gsBest').textContent = b ? fmtTime(b) : 'none yet';
+  const b = course?.state.best; $('gsBest').textContent = b ? fmtTime(b) : 'none yet';
 }
 renderChallenges();
 // points: time in the air and distance, plus rotation and grabs held, scaled by how you landed
@@ -258,12 +261,15 @@ function scoreTrick(e, now) {
 let skier = null, state = 'loading', camFar = false;
 const camDir = new THREE.Vector3(0, 0, 1), camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 
+// on Crested Butte you start (and press R to return) at the top of the last lift you rode
+let cbLift = CB ? Math.max(0, cbs.lifts.findIndex(l => /silver queen/i.test(l.L.name))) : 0;
 function respawn(z = START_Z, dx = 0) {
   runScore = 0; chain = 0;
   if ($('score')) { $('score').textContent = '0'; $('combo').textContent = ''; }
-  skier.reset(runCenter(z) + dx, z);
+  if (CB) { const sp = CB.spawn(cbs.lifts[cbLift].L); skier.reset(sp.x, sp.z); }
+  else skier.reset(runCenter(z) + dx, z);
   lastTrack = null;
-  course.reset(); challenges.resetRun(); $('race').classList.remove('on');
+  course?.reset(); challenges.resetRun(); $('race').classList.remove('on');
   snapCamera();
 }
 function snapCamera() {
@@ -281,6 +287,13 @@ function togglePause() {
   if (state === 'ride') { state = 'paused'; renderChallenges(); $('pause').hidden = false; document.body.classList.remove('riding'); }
   else if (state === 'paused') start();
 }
+if (CB) {   // intro card for the real mountain
+  document.body.classList.add('cb');
+  document.querySelector('#intro header p').textContent = 'Crested Butte, Colorado. Real terrain, trails and lifts. Beta.';
+  document.querySelector('#intro .sub').textContent = 'Terrain from USGS elevation data; trails, lifts and forest from OpenStreetMap. You start at the top of Silver Queen. Ski to the bottom of any lift and stop beside it to ride up; Esc lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. No other skiers or park here yet.';
+  $('mode').textContent = '← Back to the practice hill'; $('mode').href = '?';
+  document.title = 'Fall Line: Crested Butte (beta)';
+}
 $('go').addEventListener('click', start);
 $('resume').addEventListener('click', start);
 // drop-in points: skip straight to a part of the hill
@@ -288,14 +301,22 @@ const DROPS = { top: [START_Z, 0], park: [PARK_Z0 - 50, 0], moguls: [MOGULS.z0 -
 function showWeather() { for (const b of document.querySelectorAll('.wx button')) b.setAttribute('aria-pressed', b.dataset.w === weather.kind); }
 for (const b of document.querySelectorAll('.wx button')) b.addEventListener('click', () => { weather.set(b.dataset.w); showWeather(); });
 showWeather();
-for (const b of document.querySelectorAll('.drop button')) b.addEventListener('click', () => { if (!skier) return; respawn(...DROPS[b.dataset.z]); start(); });
+if (CB) {   // drop-in points on the real mountain: the top of every chairlift
+  const box = document.querySelector('.drop:not(.wx)');
+  box.innerHTML = '<span>Top of</span>';
+  cbs.lifts.forEach((l, i) => { const b = document.createElement('button'); b.textContent = l.L.name.replace(/ Express$/, ''); b.dataset.i = i; box.appendChild(b); });
+}
+for (const b of document.querySelectorAll('.drop:not(.wx) button')) b.addEventListener('click', () => {
+  if (!skier) return;
+  if (CB) { cbLift = +b.dataset.i; respawn(); } else respawn(...DROPS[b.dataset.z]);
+  start();
+});
 
 import('../models/skier-model.js').then(({ default: b64 }) => {
   $('loadbar').style.width = '70%';
   const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   new GLTFLoader().parse(bin.buffer, '', g => {
-    crowd = new Crowd(scene, g.scene);
-    course.attachGhost(new Skier(cloneSkinned(g.scene)));
+    if (!CB) { crowd = new Crowd(scene, g.scene); course.attachGhost(new Skier(cloneSkinned(g.scene))); }
     skier = new Skier(g.scene);
     scene.add(skier.obj);
     respawn();
@@ -314,7 +335,7 @@ let camRoll = 0;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
 const sim = (window.__sim = { mult: 1, fixed: 0 });
-window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, sound, weather, course, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
+window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, sound, weather, course, CB, cbs, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
 
 // automatic quality: if frames run slow, draw fewer pixels (then cheaper shadows); if there's headroom, go back up
 const MAX_PR = Math.min(devicePixelRatio, 2);
@@ -330,7 +351,8 @@ function adaptQuality(raw) {
   } else if (avg < 1 / 58 && pr < MAX_PR) { pr = Math.min(MAX_PR, pr + 0.25); renderer.setPixelRatio(pr); }
 }
 function frame(now) {
-  requestAnimationFrame(frame);
+  
+requestAnimationFrame(frame);
   const raw = (now - last) / 1000;
   let dt = Math.min(0.05, raw); last = now;
   adaptQuality(raw);
@@ -355,7 +377,8 @@ function tick(dt) {
     for (const n of crowd.list) n.lastTrack = n.s.obj.visible && n.s.pos.distanceTo(skier.pos) < 150 ? laySkiTracks(n.s, n.lastTrack) : null;
   }
   skier.animate(Math.max(dt, 1 / 240), inp);
-  props.update(dt);
+  props?.update(dt);
+  cbs?.update(dt, camera.position);
 
   // events from the physics
   for (const e of skier.events.splice(0)) {
@@ -404,8 +427,9 @@ function tick(dt) {
   } else lastTrack = null;
   updateSpray(dt);
 
+  if (riding && dt > 0) challenges.frame(skier, dt);
   // gate course timing (the HUD line hides a few seconds after the finish)
-  if (dt > 0) {
+  if (dt > 0 && course) {
     for (const e of course.update(dt, skier)) {
       if (e.type === 'start') { clearTimeout(raceHide); $('race').classList.add('on'); sound.beep(); }
       if (e.type === 'knock') sound.clack(false);
@@ -423,11 +447,11 @@ function tick(dt) {
     const cs = course.state;
     if (cs.racing) $('race').textContent = `${fmtTime(cs.t)}  ·  gate ${Math.min(cs.next + 1, 11)}/11${cs.missed ? `  ·  ${cs.missed} missed` : cs.split != null ? `  ·  ${cs.split < 0 ? '−' : '+'}${Math.abs(cs.split).toFixed(2)}` : ''}`;
     else if (!$('race').classList.contains('on')) $('race').textContent = '';
-    if (riding) challenges.frame(skier, dt);
   }
 
   // bottom of the run: ride the lift back up
-  if (riding && skier.pos.z > END_Z && liftT === 0) {
+  if (CB && riding && dt > 0) cbLifts(dt);
+  if (!CB && riding && skier.pos.z > END_Z && liftT === 0) {
     liftT = 1; $('fade').classList.add('on');
     setTimeout(() => { respawn(); $('fade').classList.remove('on'); toast('Back at the top'); liftT = 0; }, 900);
   }
@@ -478,8 +502,49 @@ function tick(dt) {
   const onRail = skier.mode === 'rail';
   $('balance').classList.toggle('on', onRail);
   if (onRail) { const b = clamp(-skier.bal, -1, 1); $('balance').firstChild.style.left = (50 + b * 50) + '%'; $('balance').firstChild.style.background = Math.abs(b) > 0.7 ? 'var(--rust)' : 'var(--mustard)'; }
-  $('bar').style.width = clamp((1 - (skier.pos.z - START_Z) / (END_Z - START_Z)) * 100, 0, 100) + '%';
-  $('alt').textContent = Math.round(skier.pos.y - ground(runCenter(END_Z), END_Z) + 10);
-  sound.update(dt, skier, state === 'ride', Math.abs(skier.pos.x - LIFT_X));
+  if (CB) cbHud(dt);
+  else {
+    $('bar').style.width = clamp((1 - (skier.pos.z - START_Z) / (END_Z - START_Z)) * 100, 0, 100) + '%';
+    $('alt').textContent = Math.round(skier.pos.y - ground(runCenter(END_Z), END_Z) + 10);
+  }
+  sound.update(dt, skier, state === 'ride', CB ? cbLiftDist : Math.abs(skier.pos.x - LIFT_X));
 }
+// ---------------------------------------------------------------- Crested Butte: lifts, boundary, HUD
+let cbNear = -1, cbLiftDist = 999, cbHudT = 0;
+function cbLifts(dt) {
+  const p = skier.pos;
+  // stop at the bottom terminal of any lift to ride it (the ride itself is skipped: they take 5-10 minutes)
+  let near = -1;
+  cbs.lifts.forEach((l, i) => { const dd = Math.hypot(p.x - l.L.bot.x, p.z - l.L.bot.z); if (dd < 45) near = i; });
+  if (near >= 0 && near !== cbNear && liftT === 0) toast(cbs.lifts[near].L.name, 'stop by the lift to ride it up', 1800);
+  cbNear = near;
+  if (near >= 0 && liftT === 0 && skier.mode === 'ground' && skier.speed < 3) {
+    const l = cbs.lifts[near], L = l.L, d = Math.hypot(p.x - L.bot.x, p.z - L.bot.z);
+    if (d < 16) {
+      liftT = 1; $('fade').classList.add('on');
+      const mins = Math.round(l.length / l.speed / 60);
+      toast('Riding ' + L.name, `${Math.round(L.rise * 3.281).toLocaleString()} vertical feet · about ${mins} minutes`, 1500);
+      setTimeout(() => { cbLift = near; respawn(); $('fade').classList.remove('on'); toast('Top of ' + L.name, '', 1500); liftT = 0; }, 1300);
+    }
+  }
+  // the ski area boundary: the data only covers the resort, so keep inside it
+  const m = 40;
+  if (!CB.inside(p.x, p.z, m)) {
+    const cx = clamp(p.x, CB.x0 + m, CB.x1 - m), cz = clamp(p.z, CB.z0 + m, CB.z1 - m);
+    const nx = p.x - cx, nz = p.z - cz, nl = Math.hypot(nx, nz) || 1, out = (skier.vel.x * nx + skier.vel.z * nz) / nl;
+    if (out > 0) { skier.vel.x -= out * nx / nl; skier.vel.z -= out * nz / nl; }
+    p.x = cx; p.z = cz; p.y = Math.max(p.y, ground(p.x, p.z));
+    if (!cbHud.warned) { toast('Ski area boundary', '', 1200); cbHud.warned = true; setTimeout(() => (cbHud.warned = false), 4000); }
+  }
+}
+const DIFF_NAME = ['', 'Easier', 'More difficult', 'Most difficult', 'Expert', 'Extreme terrain'];
+const DIFF_ICON = ['', '<i class="dg"></i>', '<i class="db"></i>', '<i class="dk"></i>', '<i class="dk"></i><i class="dk"></i>', '<i class="dk"></i><i class="dk"></i>'];
+function cbHud(dt) {
+  if ((cbHudT -= dt) > 0 && dt > 0) return;
+  cbHudT = 0.25;
+  cbLiftDist = CB.liftDist(skier.pos.x, skier.pos.z);
+  const t = CB.trailAt(skier.pos.x, skier.pos.z), ft = Math.round((skier.pos.y + CB.d.hmin) * 3.281);
+  $('altline').innerHTML = (t ? `${DIFF_ICON[t.d]} <b>${t.name}</b> · ` : '') + `${ft.toLocaleString()} ft`;
+}
+
 requestAnimationFrame(frame);

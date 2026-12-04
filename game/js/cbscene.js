@@ -1,0 +1,229 @@
+// Meshes for the real Crested Butte: terrain in 256 m chunks (full 8 m detail near you, a coarser copy
+// far away), the wide backdrop of the surrounding peaks, the forest, and the nine chairlifts with moving chairs.
+import * as THREE from 'three';
+import { snowShader, snowTexture, treeGeometry } from './world.js';
+import { tint, painted, towerGeometry, chairGeometry, riderGeometry, stationGeometry } from './props.js';
+
+const CH = 32, FAR_STRIDE = 4, LOD_DIST = 650;
+const GAUGE = 2.7, HANG = 2.5;
+const _M = new THREE.Matrix4(), _Q = new THREE.Quaternion(), _P = new THREE.Vector3(), _S = new THREE.Vector3(1, 1, 1), _Z = new THREE.Vector3(0, 0, 0), _E = new THREE.Euler();
+const UP = new THREE.Vector3(0, 1, 0);
+
+export function buildCB(scene, R) {
+  const group = new THREE.Group(); scene.add(group);
+  const d = R.d, H = R.H, nx = d.nx, nz = d.nz, c = d.cell;
+  const h = (i, j) => H[Math.min(nz - 1, Math.max(0, j)) * nx + Math.min(nx - 1, Math.max(0, i))];
+
+  // ---------------------------------------------- terrain material (the practice hill's snow shader)
+  const tex = snowTexture();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, bumpMap: tex, bumpScale: 0.6, map: tex });
+  snowShader(mat);
+
+  // per-vertex look, shared by both detail levels
+  const groomC = new THREE.Color(0.97, 0.975, 1.0), softC = new THREE.Color(0.87, 0.9, 0.965), rockC = new THREE.Color(0.16, 0.16, 0.18), forestC = new THREE.Color(0.09, 0.13, 0.11), col = new THREE.Color();
+  function vertex(i, j, out, k, farLod) {
+    const x = d.x0 + i * c, z = d.z0 + j * c, y = h(i, j), idx = j * nx + i;
+    out.pos.set([x, y, z], k * 3);
+    // normal from the grid (central differences), so chunk edges match exactly
+    const gx = (h(i + 1, j) - h(i - 1, j)) / (2 * c), gz = (h(i, j + 1) - h(i, j - 1)) / (2 * c), inv = 1 / Math.hypot(gx, 1, gz);
+    out.nrm.set([-gx * inv, inv, -gz * inv], k * 3);
+    const g = R.groom[idx], ny = inv;
+    col.copy(softC).lerp(groomC, g);
+    // cliffs and rock bands: anything too steep to hold snow, off the groomed trails
+    const rock = Math.min(1, Math.max(0, (0.8 - ny) / 0.18)) * (1 - g);
+    col.lerp(rockC, rock * 0.8);
+    // under the canopy: a little shade up close; from far away (where only simple trees or none are drawn) the forest reads dark
+    const f = R.forest[idx] / 255;
+    if (f) col.multiplyScalar(1 - 0.1 * f);
+    out.can[k] = f;
+    out.col.set([col.r, col.g, col.b], k * 3);
+    out.uv.set([x / 6, z / 6], k * 2);
+    // groomer corduroy runs down the fall line: the ridge coordinate is the position across it (slope averaged over ~48 m)
+    const sx = (h(i + 3, j) - h(i - 3, j)), sz = (h(i, j + 3) - h(i, j - 3)), sl = Math.hypot(sx, sz) || 1;
+    out.pis.set([g, (x * -sz + z * sx) / sl], k * 2);
+  }
+  function chunkGeo(i0, j0, stride) {
+    const n = CH / stride + 1, cnt = n * n;
+    const out = { pos: new Float32Array(cnt * 3), nrm: new Float32Array(cnt * 3), col: new Float32Array(cnt * 3), uv: new Float32Array(cnt * 2), pis: new Float32Array(cnt * 2), can: new Float32Array(cnt) };
+    let lo = Infinity, hi = -Infinity;
+    for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
+      const i = Math.min(nx - 1, i0 + a * stride), j = Math.min(nz - 1, j0 + b * stride);
+      vertex(i, j, out, b * n + a, stride > 1);
+      const y = h(i, j); lo = Math.min(lo, y); hi = Math.max(hi, y);
+    }
+    const idx = [];
+    for (let b = 0; b < n - 1; b++) for (let a = 0; a < n - 1; a++) { const p = b * n + a, q = p + 1, r = p + n, s = r + 1; idx.push(p, r, q, q, r, s); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(out.pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(out.nrm, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(out.col, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(out.uv, 2));
+    g.setAttribute('piste', new THREE.BufferAttribute(out.pis, 2));
+    g.setAttribute('canopy', new THREE.BufferAttribute(out.can, 1));
+    g.setIndex(idx);
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(d.x0 + i0 * c, lo, d.z0 + j0 * c), new THREE.Vector3(d.x0 + (i0 + CH) * c, hi, d.z0 + (j0 + CH) * c));
+    g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
+    return g;
+  }
+  const chunks = [];
+  for (let j0 = 0; j0 < nz - 1; j0 += CH) for (let i0 = 0; i0 < nx - 1; i0 += CH) {
+    const near = new THREE.Mesh(chunkGeo(i0, j0, 1), mat), far = new THREE.Mesh(chunkGeo(i0, j0, FAR_STRIDE), mat);
+    near.receiveShadow = true; far.receiveShadow = true; far.visible = false;
+    group.add(near, far);
+    chunks.push({ near, far, cx: d.x0 + (i0 + CH / 2) * c, cz: d.z0 + (j0 + CH / 2) * c });
+  }
+
+  // ---------------------------------------------- backdrop: 26 km of the real surrounding mountains
+  {
+    const b = R.b, n = b.nx * b.nz, pos = new Float32Array(n * 3), cols = new Float32Array(n * 3);
+    let seed = 99; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const snowB = new THREE.Color(0.93, 0.95, 0.99), forestB = new THREE.Color(0.11, 0.15, 0.13), rockB = new THREE.Color(0.2, 0.2, 0.23);
+    for (let j = 0; j < b.nz; j++) for (let i = 0; i < b.nx; i++) {
+      const k = j * b.nx + i, x = b.x0 + i * b.cell, z = b.z0 + j * b.cell;
+      let y = R.B[k];
+      // under the detailed terrain, sink the backdrop out of the way
+      if (R.inside(x, z, -b.cell)) y -= 2.5;
+      pos.set([x, y, z], k * 3);
+      const gx = (R.B[Math.min(k + 1, n - 1)] - R.B[Math.max(k - 1, 0)]) / (2 * b.cell), gz = (R.B[Math.min(k + b.nx, n - 1)] - R.B[Math.max(k - b.nx, 0)]) / (2 * b.cell);
+      const ny = 1 / Math.hypot(gx, 1, gz), elev = R.B[k] + d.hmin;
+      col.copy(snowB);
+      // dense conifer below about 3,450 m on gentler slopes, thinning toward treeline; bare rock on the steepest faces
+      const treeline = 1 - Math.min(1, Math.max(0, (elev - 3250) / 250));
+      const patch = 0.5 + 0.25 * Math.sin(x / 410 + Math.sin(z / 530) * 2) + 0.25 * Math.sin(z / 290 + Math.sin(x / 370) * 2);   // smooth stands and meadows, not speckle
+      const forest = treeline * (ny > 0.8 ? 1 : ny > 0.7 ? 0.6 : 0.2) * (0.35 + 0.75 * patch);
+      if (forest > 0.45) col.lerp(forestB, Math.min(1, forest));
+      col.lerp(rockB, Math.min(1, Math.max(0, (0.66 - ny) / 0.15)) * 0.8);
+      cols.set([col.r, col.g, col.b], k * 3);
+    }
+    const idx = new Uint32Array((b.nx - 1) * (b.nz - 1) * 6); let p = 0;
+    for (let j = 0; j < b.nz - 1; j++) for (let i = 0; i < b.nx - 1; i++) { const a = j * b.nx + i; idx.set([a, a + b.nx, a + 1, a + 1, a + b.nx, a + b.nx + 1], p); p += 6; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 }));
+    m.receiveShadow = false;
+    group.add(m);
+  }
+
+  // ---------------------------------------------- forest
+  const treeNear = treeGeometry();
+  const treeFar = (() => {   // a single snowy cone for trees further than a few hundred metres
+    const g = new THREE.ConeGeometry(2.3, 6.4, 6, 1); g.translate(0, 3.9, 0);
+    const ng = g.toNonIndexed(); ng.computeVertexNormals();
+    const cl = [], dark = new THREE.Color(0x1d3529), sn = new THREE.Color(0xdfe6ee), p = ng.attributes.position;
+    for (let i = 0; i < p.count; i++) { const cc = p.getY(i) > 6.5 ? sn : dark; cl.push(cc.r, cc.g, cc.b); }
+    ng.setAttribute('color', new THREE.Float32BufferAttribute(cl, 3)); ng.deleteAttribute('uv');
+    return ng;
+  })();
+  const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
+  const TB = 256, tchunks = new Map();
+  for (const t of R.trees) {
+    const k = Math.floor(t.x / TB) + ',' + Math.floor(t.z / TB);
+    if (!tchunks.has(k)) tchunks.set(k, []);
+    tchunks.get(k).push(t);
+  }
+  const forest = [];
+  for (const list of tchunks.values()) {
+    const mk = geo => { const m = new THREE.InstancedMesh(geo, treeMat, list.length); m.visible = false; return m; };
+    const near = mk(treeNear), far = mk(treeFar);
+    let cx = 0, cz = 0;
+    list.forEach((t, i) => {
+      _Q.setFromEuler(_E.set(t.lean, t.rot, t.lean * 0.5));
+      _M.compose(_P.set(t.x, R.ground(t.x, t.z) - 0.3, t.z), _Q, _S.set(t.s, t.s * (0.9 + (t.rot % 0.4)), t.s));
+      near.setMatrixAt(i, _M); far.setMatrixAt(i, _M);
+      cx += t.x; cz += t.z;
+    });
+    _S.set(1, 1, 1);
+    near.computeBoundingSphere(); far.computeBoundingSphere();
+    near.castShadow = true; near.receiveShadow = true;
+    group.add(near, far);
+    forest.push({ near, far, cx: cx / list.length, cz: cz / list.length });
+  }
+
+  // ---------------------------------------------- lifts
+  const lifts = [];
+  const liftGroup = new THREE.Group(); group.add(liftGroup);
+  for (const L of R.lifts) {
+    // supports: bottom terminal, each pylon, top terminal; towers raised wherever the cable would sag below ~5 m
+    const sup = [{ p: L.bot, h: 4.6, station: true }];
+    for (const k of L.pylons) if (k > 0 && k < L.p.length - 1) sup.push({ p: L.p[k], h: 9 });
+    sup.push({ p: L.top, h: 4.6, station: true });
+    const sag = (a, b, t) => -Math.hypot(b.p.x - a.p.x, b.p.z - a.p.z) * 0.012 * 4 * t * (1 - t);
+    for (let pass = 0; pass < 4; pass++) for (let s = 0; s < sup.length - 1; s++) {
+      const a = sup[s], b = sup[s + 1], span = Math.hypot(b.p.x - a.p.x, b.p.z - a.p.z);
+      for (let t = 0.1; t < 1; t += 0.1) {
+        const x = a.p.x + (b.p.x - a.p.x) * t, z = a.p.z + (b.p.z - a.p.z) * t;
+        const cy = a.p.y + a.h + (b.p.y + b.h - a.p.y - a.h) * t + sag(a, b, t), gy = R.ground(x, z);
+        if (cy - gy < 5.5 && span > 1) { const need = 5.5 - (cy - gy); if (!a.station) a.h += need; if (!b.station) b.h += need; if (a.station && b.station) a.h += need; }
+      }
+    }
+    for (const s of sup) s.h = Math.min(s.h, 22);
+    // cumulative distance along the line, and the cable height at any distance
+    let acc = 0; sup.forEach((s, i) => { if (i) acc += Math.hypot(s.p.x - sup[i - 1].p.x, s.p.z - sup[i - 1].p.z); s.d = acc; });
+    const length = acc;
+    const at = (dist, out) => {
+      let i = 0; while (i < sup.length - 2 && sup[i + 1].d < dist) i++;
+      const a = sup[i], b = sup[i + 1], t = Math.min(1, Math.max(0, (dist - a.d) / Math.max(1e-3, b.d - a.d)));
+      return out.set(a.p.x + (b.p.x - a.p.x) * t, a.p.y + a.h + (b.p.y + b.h - a.p.y - a.h) * t + sag(a, b, t), a.p.z + (b.p.z - a.p.z) * t);
+    };
+    const yaw = Math.atan2(L.dir.x, L.dir.z), side = new THREE.Vector3(L.dir.z, 0, -L.dir.x);   // side: perpendicular to the line
+    // towers and terminals
+    for (const s of sup) {
+      const m = new THREE.Mesh(s.station ? stationGeometry(4) : towerGeometry(s.h), painted);
+      m.position.set(s.p.x, s.p.y - (s.station ? 0.1 : 0.3), s.p.z); m.rotation.y = yaw; m.castShadow = true;
+      liftGroup.add(m);
+      if (s.station) R.addObstacle({ x: s.p.x, z: s.p.z, r: GAUGE + 1, top: 6, kind: 'Lift tower' });
+    }
+    // cables
+    const cm = new THREE.LineBasicMaterial({ color: 0x2b2f36 });
+    for (const sd of [-1, 1]) {
+      const pts = [];
+      for (let dd = 0; dd <= length; dd += 6) pts.push(at(dd, new THREE.Vector3()).addScaledVector(side, sd * GAUGE));
+      pts.push(at(length, new THREE.Vector3()).addScaledVector(side, sd * GAUGE));
+      liftGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cm));
+    }
+    // chairs: detachable expresses run at 5 m/s with chairs ~35 m apart; fixed-grips at 2.3 m/s, 22 m apart
+    const gap = L.express ? 35 : 22, speed = L.express ? 5 : 2.3, count = Math.max(2, Math.floor(2 * length / gap));
+    const chairs = new THREE.InstancedMesh(chairGeometry(), painted, count);
+    const riders = new THREE.InstancedMesh(riderGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), count * 2);
+    chairs.frustumCulled = false; riders.frustumCulled = false; chairs.castShadow = true;
+    let seed = L.name.length * 77 + 3; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const on = [], jackets = [0xc8432b, 0x2f6fb5, 0x2a8a6a, 0xe0b341, 0x6b3fa0, 0x1d2433, 0xe6e1d6, 0xd0602a, 0x3aa0c8];
+    for (let i = 0; i < count * 2; i++) { on.push(rnd() < 0.45); riders.setColorAt(i, new THREE.Color(jackets[Math.floor(rnd() * jackets.length)])); }
+    liftGroup.add(chairs, riders);
+    lifts.push({ L, length, at, yaw, side, chairs, riders, on, gap, speed, count, t: rnd() * 100, mid: L.bot.clone().lerp(L.top, 0.5) });
+  }
+  const qUp = new THREE.Quaternion(), qDown = new THREE.Quaternion(), cp = new THREE.Vector3();
+  function updateLifts(dt, cam) {
+    for (const l of lifts) {
+      l.t += dt * l.speed;
+      if (cam.distanceTo(l.mid) > l.length / 2 + 1500) continue;   // too far to see the chairs move
+      qUp.setFromAxisAngle(UP, l.yaw + Math.PI); qDown.setFromAxisAngle(UP, l.yaw);
+      for (let i = 0; i < l.count; i++) {
+        const s = (i * l.gap + l.t) % (2 * l.length), up = s < l.length, dist = up ? s : 2 * l.length - s;
+        l.at(dist, cp).addScaledVector(l.side, up ? -GAUGE : GAUGE);
+        const q = up ? qDown : qUp;   // the chair geometry faces +z; uphill chairs face up the line
+        _M.compose(cp, q, _S); l.chairs.setMatrixAt(i, _M);
+        for (let k = 0; k < 2; k++) {
+          const o = (k ? 0.5 : -0.5);
+          _P.copy(cp).addScaledVector(l.side, o);
+          _M.compose(_P, q, up && l.on[i * 2 + k] ? _S : _Z); l.riders.setMatrixAt(i * 2 + k, _M);
+        }
+      }
+      l.chairs.instanceMatrix.needsUpdate = true; l.riders.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  function update(dt, cam) {
+    for (const ch of chunks) {
+      const far = Math.hypot(cam.x - ch.cx, cam.z - ch.cz) > LOD_DIST;
+      ch.near.visible = !far; ch.far.visible = far;
+    }
+    for (const f of forest) {
+      const dd = Math.hypot(cam.x - f.cx, cam.z - f.cz);
+      f.near.visible = dd < 300; f.far.visible = dd >= 300 && dd < 2200;
+    }
+    updateLifts(dt, cam);
+  }
+  return { update, lifts };
+}

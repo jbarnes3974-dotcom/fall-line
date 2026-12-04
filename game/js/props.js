@@ -51,7 +51,7 @@ function cableY(z) {
   return a.top + (b.top - a.top) * t - 4 * (b.z - a.z) * 0.012 * t * (1 - t);   // the cable sags between towers
 }
 
-function towerGeometry(h) {
+export function towerGeometry(h) {
   const steel = 0x7d8794, dark = 0x3b4049;
   const parts = [];
   const col = new THREE.CylinderGeometry(0.32, 0.42, h, 10); col.translate(0, h / 2, 0); parts.push(tint(col, steel));
@@ -64,7 +64,7 @@ function towerGeometry(h) {
   return mergeGeometries(parts);
 }
 
-function chairGeometry() {
+export function chairGeometry() {
   // built facing +z: the rider's back is toward -z
   const frame = 0x3b4049, seat = 0x2f5fa8;
   const parts = [];
@@ -82,7 +82,7 @@ function chairGeometry() {
   return mergeGeometries(parts);
 }
 
-function riderGeometry() {
+export function riderGeometry() {
   // a seated figure (one per instance, coloured per instance), skis dangling forward
   const parts = [];
   const torso = new THREE.BoxGeometry(0.42, 0.55, 0.28); torso.translate(0, -HANG + 0.38, -0.02); parts.push(tint(torso, 0xffffff));
@@ -95,7 +95,7 @@ function riderGeometry() {
   return mergeGeometries(parts);
 }
 
-function stationGeometry(top) {
+export function stationGeometry(top) {
   // a drive terminal: the bullwheel inside a painted housing on an A-frame, a liftie hut beside it
   const parts = [];
   const hut = new THREE.BoxGeometry(4, 3, 3.6); hut.translate(9, 1.5, 0); parts.push(tint(hut, 0x7a5236));
