@@ -7,6 +7,7 @@ import { Crowd } from './npc.js';
 import { buildCourse, fmtTime, COURSE } from './course.js';
 import { Challenges, CHALLENGES } from './challenges.js';
 import { Sound } from './audio.js';
+import { Weather } from './weather.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -36,7 +37,7 @@ const sky = buildSky(); scene.add(sky);
   scene.environmentIntensity = 0.55;
 }
 
-scene.add(new THREE.HemisphereLight(0xc4d8f2, 0xf4efe6, 1.35));
+const hemi = new THREE.HemisphereLight(0xc4d8f2, 0xf4efe6, 1.35); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff0da, 2.6);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -47,6 +48,7 @@ scene.add(sun, sun.target);
 buildWorld(scene);
 const props = buildProps(scene);
 const course = buildCourse(scene);
+const weather = new Weather({ scene, sky, sun, hemi, renderer });
 
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 12000);
 addEventListener('resize', () => {
@@ -275,6 +277,9 @@ $('go').addEventListener('click', start);
 $('resume').addEventListener('click', start);
 // drop-in points: skip straight to a part of the hill
 const DROPS = { top: [START_Z, 0], park: [PARK_Z0 - 50, 0], moguls: [MOGULS.z0 - 20, runCenter(MOGULS.z0 + 10) + 17 - runCenter(MOGULS.z0 - 20)], gates: [COURSE.start - 40, 0] };
+function showWeather() { for (const b of document.querySelectorAll('.wx button')) b.setAttribute('aria-pressed', b.dataset.w === weather.kind); }
+for (const b of document.querySelectorAll('.wx button')) b.addEventListener('click', () => { weather.set(b.dataset.w); showWeather(); });
+showWeather();
 for (const b of document.querySelectorAll('.drop button')) b.addEventListener('click', () => { if (!skier) return; respawn(...DROPS[b.dataset.z]); start(); });
 
 import('../models/skier-model.js').then(({ default: b64 }) => {
@@ -300,7 +305,7 @@ let camRoll = 0;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
 const sim = (window.__sim = { mult: 1, fixed: 0 });
-window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, sound, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
+window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, sound, weather, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
 
 // automatic quality: if frames run slow, draw fewer pixels (then cheaper shadows); if there's headroom, go back up
 const MAX_PR = Math.min(devicePixelRatio, 2);
@@ -456,6 +461,7 @@ function tick(dt) {
   sun.position.copy(skier.pos).addScaledVector(SUN_DIR, 150);
   sun.target.position.copy(skier.pos);
   sky.position.copy(camera.position);
+  weather.update(state === 'paused' ? 1 / 60 : dt, camera);
 
   // HUD
   $('speed').textContent = Math.round(sp * 3.6);

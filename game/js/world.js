@@ -278,14 +278,16 @@ function snowTexture() {
 
 // Snow detail in the shader: groomer corduroy (fine ridges down the fall line, a seam between each
 // ~4.5 m groomer pass), and ice-crystal glints that twinkle as you move, the way real snow does in sun.
+export const snowFx = { glint: { value: 1 } };   // weather turns the sparkle down under cloud
 function snowShader(m) {
   m.onBeforeCompile = sh => {
+    sh.uniforms.uGlint = snowFx.glint;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 piste; varying vec2 vPiste; varying vec3 vWorld;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPiste = piste; vWorld = (modelMatrix * vec4(position, 1.)).xyz;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-varying vec2 vPiste; varying vec3 vWorld;
+varying vec2 vPiste; varying vec3 vWorld; uniform float uGlint;
 float h21(vec2 p) { p = mod(p, 512.0); vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
@@ -306,7 +308,7 @@ float h21(vec2 p) { p = mod(p, 512.0); vec3 q = fract(vec3(p.xyx) * 0.1031); q +
   float tw = fract(r * 17.0 + dot(toCam, vec3(9.0, 5.0, 7.0)) * 2.0);
   float near = 1.0 - smoothstep(3.0, 11.0, length(cameraPosition - vWorld));
   float glint = step(0.982, r) * smoothstep(0.85, 1.0, tw) * near;
-  gl_FragColor.rgb += vec3(1.0, 0.97, 0.9) * glint * 0.9;
+  gl_FragColor.rgb += vec3(1.0, 0.97, 0.9) * glint * 0.9 * uGlint;
 }`);
   };
 }
@@ -498,12 +500,15 @@ export function buildSky() {
   const geo = new THREE.SphereGeometry(9000, 32, 16);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color(0x2f62a8) }, mid: { value: new THREE.Color(0x8db6e0) }, bot: { value: new THREE.Color(0xdce8f3) }, sun: { value: new THREE.Vector3(-0.45, 0.42, -0.78).normalize() } },
+    uniforms: { top: { value: new THREE.Color(0x2f62a8) }, mid: { value: new THREE.Color(0x8db6e0) }, bot: { value: new THREE.Color(0xdce8f3) }, sun: { value: new THREE.Vector3(-0.45, 0.42, -0.78).normalize() }, glow: { value: 1 }, match: { value: 0 } },
     vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: `uniform vec3 top, mid, bot, sun; varying vec3 vP;
+    fragmentShader: `uniform vec3 top, mid, bot, sun; uniform float glow, match; varying vec3 vP;
       void main(){ float y = vP.y; vec3 c = mix(bot, mid, smoothstep(-0.02, 0.18, y)); c = mix(c, top, smoothstep(0.18, 0.75, y));
-        float s = max(dot(vP, sun), 0.); c += vec3(1., .86, .65) * (pow(s, 600.) * 2. + pow(s, 12.) * .18);
-        gl_FragColor = vec4(c, 1.); }`,
+        float s = max(dot(vP, sun), 0.); c += vec3(1., .86, .65) * (pow(s, 600.) * 2. + pow(s, 12.) * .18) * glow;
+        gl_FragColor = vec4(c, 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        gl_FragColor.rgb = mix(c, gl_FragColor.rgb, match); }`,
   });
   return new THREE.Mesh(geo, mat);
 }
