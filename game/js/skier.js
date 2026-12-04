@@ -85,7 +85,7 @@ export class Skier {
 
   reset(x, z, yaw = downhillYaw(x, z)) {
     this.pos.set(x, ground(x, z), z); this.vel.set(0, 0, 0);
-    this.yaw = yaw; this.visYawOff = 0; this.mode = 'ground'; this.switch = false;
+    this.yaw = yaw; this.visYawOff = 0; this.mode = 'ground'; this.switch = false; this.sitting = false;
     this.steer = 0; this.charge = 0; this.jumpHeld = false;
     this.spin = 0; this.spinVel = 0; this.flip = 0; this.flipVel = 0; this.airTime = 0;
     this.grabType = null; this.grabbed = new Set(); this.grabTime = {}; this.brakeSide = 1;
@@ -103,6 +103,7 @@ export class Skier {
   // ------------------------------------------------------------ physics
   step(dt, inp) {
     this.simT = (this.simT || 0) + dt;
+    if (this.mode === 'chair') return;   // riding a chairlift: main.js carries the skier
     if (this.mode === 'ground') this.groundStep(dt, inp);
     else if (this.mode === 'air') this.airStep(dt, inp);
     else if (this.mode === 'rail') this.railStep(dt, inp);
@@ -592,6 +593,24 @@ export class Skier {
       R.set('upperarm_R', -1.0 + Math.sin(t * 8 + 1) * 0.8 * p.crash, 0, -0.9);
     }
 
+    if (this.sitting) {   // on a chairlift: sat back, skis dangling off the footrest, looking around
+      const swing = Math.sin(t * 0.8) * 0.06, gaze = 0.6 * Math.sin(t * 0.23) + 0.3 * Math.sin(t * 0.61 + 2);
+      R.set('hips', 0, 0, 0);
+      for (const s of ['L', 'R']) {
+        const side = s === 'L' ? 1 : -1, k = s === 'L' ? swing : -swing;
+        R.set('thigh_' + s, -1.45, 0, side * 0.07);
+        R.set('shin_' + s, 1.3 + k, 0, 0);
+        R.set('foot_' + s, 0.15 - k, 0, 0);
+        R.set('clavicle_' + s, 0, 0, 0);
+        R.set('upperarm_' + s, -0.35, 0, side * 0.2);
+        R.set('forearm_' + s, -1.0, 0, 0);
+        R.set('hand_' + s, 0.2, 0, 0);
+      }
+      R.set('spine', -0.08, gaze * 0.15, 0); R.set('chest', 0.04, gaze * 0.15, 0);
+      R.set('neck', 0.05, gaze * 0.3, 0); R.set('head', 0.1, gaze * 0.4, 0);
+      this.model.position.set(0, 0, 0);
+      return;
+    }
     // keep the boots on the skis' contact plane while the legs fold (fully on the ground, partly in the air)
     const mid = R.ankleMid(), stick = 1 - p.air * 0.75;
     this.model.position.set(0, (R.restAnkle.y - mid.y) * stick, (R.restAnkle.z - mid.z) * stick);

@@ -264,6 +264,7 @@ const camDir = new THREE.Vector3(0, 0, 1), camPos = new THREE.Vector3(), camLook
 // on Crested Butte you start (and press R to return) at the top of the last lift you rode
 let cbLift = CB ? Math.max(0, cbs.lifts.findIndex(l => /silver queen/i.test(l.L.name))) : 0;
 function respawn(z = START_Z, dx = 0) {
+  if (chair) leaveChair();
   runScore = 0; chain = 0;
   if ($('score')) { $('score').textContent = '0'; $('combo').textContent = ''; }
   if (CB) { const sp = CB.spawn(cbs.lifts[cbLift].L); skier.reset(sp.x, sp.z); }
@@ -380,6 +381,7 @@ function tick(dt) {
   skier.animate(Math.max(dt, 1 / 240), inp);
   props?.update(dt);
   cbs?.update(dt, camera.position);
+  if (chair) rideChair(dt, inp);
 
   // events from the physics
   for (const e of skier.events.splice(0)) {
@@ -491,6 +493,7 @@ function tick(dt) {
     const a = sim.orbit, c = skier.pos;
     camera.position.set(c.x + Math.sin(a) * 3.2, c.y + 1.1, c.z + Math.cos(a) * 3.2); camera.lookAt(c.x, c.y + 0.8, c.z);
   }
+  if (chair) chairCamera(dt);
   camera.fov = 60 + clamp(sp - 8, 0, 30) * 0.45; camera.updateProjectionMatrix();
 
   sun.position.copy(skier.pos).addScaledVector(SUN_DIR, 150);
@@ -503,7 +506,7 @@ function tick(dt) {
   const onRail = skier.mode === 'rail';
   $('balance').classList.toggle('on', onRail);
   if (onRail) { const b = clamp(-skier.bal, -1, 1); $('balance').firstChild.style.left = (50 + b * 50) + '%'; $('balance').firstChild.style.background = Math.abs(b) > 0.7 ? 'var(--rust)' : 'var(--mustard)'; }
-  if (CB) cbHud(dt);
+  if (CB) { if (!chair) cbHud(dt); }
   else {
     $('bar').style.width = clamp((1 - (skier.pos.z - START_Z) / (END_Z - START_Z)) * 100, 0, 100) + '%';
     $('alt').textContent = Math.round(skier.pos.y - ground(runCenter(END_Z), END_Z) + 10);
@@ -513,19 +516,18 @@ function tick(dt) {
 // ---------------------------------------------------------------- Crested Butte: lifts, boundary, HUD
 let cbNear = -1, cbLiftDist = 999, cbHudT = 0;
 function cbLifts(dt) {
+  if (chair) return;
   const p = skier.pos;
   // stop at the bottom terminal of any lift to ride it (the ride itself is skipped: they take 5-10 minutes)
   let near = -1;
   cbs.lifts.forEach((l, i) => { const dd = Math.hypot(p.x - l.L.bot.x, p.z - l.L.bot.z); if (dd < 45) near = i; });
   if (near >= 0 && near !== cbNear && liftT === 0) toast(cbs.lifts[near].L.name, 'stop by the lift to ride it up', 1800);
   cbNear = near;
-  if (near >= 0 && liftT === 0 && skier.mode === 'ground' && skier.speed < 3) {
+  if (near >= 0 && liftT === 0 && !chair && skier.mode === 'ground' && skier.speed < 3) {
     const l = cbs.lifts[near], L = l.L, d = Math.hypot(p.x - L.bot.x, p.z - L.bot.z);
     if (d < 16) {
       liftT = 1; $('fade').classList.add('on');
-      const mins = Math.round(l.length / l.speed / 60);
-      toast('Riding ' + L.name, `${Math.round(L.rise * 3.281).toLocaleString()} vertical feet · about ${mins} minutes`, 1500);
-      setTimeout(() => { cbLift = near; respawn(); $('fade').classList.remove('on'); toast('Top of ' + L.name, '', 1500); liftT = 0; }, 1300);
+      setTimeout(() => { boardChair(near); $('fade').classList.remove('on'); liftT = 0; }, 700);
     }
   }
   // the ski area boundary: the data only covers the resort, so keep inside it
@@ -537,6 +539,73 @@ function cbLifts(dt) {
     p.x = cx; p.z = cz; p.y = Math.max(p.y, ground(p.x, p.z));
     if (!cbHud.warned) { toast('Ski area boundary', '', 1200); cbHud.warned = true; setTimeout(() => (cbHud.warned = false), 4000); }
   }
+}
+// ---------------------------------------------------------------- riding a chairlift
+// You sit on a real chair of the lift and ride it up, watching the mountain go by. The lifts take 5-10
+// minutes for real, so the ride runs fast-forwarded; hold up to speed it up more, jump to skip it.
+let chair = null;
+const _seat = new THREE.Vector3(), _hip = new THREE.Vector3(), _cq = new THREE.Quaternion();
+function boardChair(near) {
+  const l = cbs.lifts[near], loop = 2 * l.length;
+  // the next chair to come round the bullwheel: move the lift on so it's right here
+  let best = 0, wait = 1e9;
+  for (let i = 0; i < l.count; i++) { const s = (i * l.gap + l.t) % loop, w = (loop - s) % loop; if (w < wait) { wait = w; best = i; } }
+  l.t += wait + 2;
+  const buddy = l.on[best * 2 + 1];
+  l.on[best * 2] = false; l.on[best * 2 + 1] = Math.random() < 0.5;
+  chair = { l, i: best, near, ang: 0, buddy, ff: 1 };
+  skier.reset(skier.pos.x, skier.pos.z); skier.mode = 'chair'; skier.sitting = true; skier.yaw = l.yaw;
+  lastTrack = null;
+  const mins = Math.round(l.length / l.speed / 60);
+  toast('Riding ' + l.L.name, `${Math.round(l.L.rise * 3.281).toLocaleString()} vertical feet · ${mins} minutes for real · hold ↑ to speed up, jump to skip`, 3200);
+  rideChair(0, { steer: 0 });
+  snapChairCamera = true;
+}
+function leaveChair() {
+  if (!chair) return;
+  chair.l.on[chair.i * 2] = Math.random() < 0.45; chair.l.on[chair.i * 2 + 1] = chair.buddy;
+  chair = null; skier.sitting = false;
+}
+function rideChair(dt, inp) {
+  const c = chair, l = c.l, loop = 2 * l.length;
+  // fast-forward the whole lift (the other chairs move with yours)
+  c.ff += ((inp.up ? 14 : 4) - c.ff) * (1 - Math.exp(-3 * dt));
+  l.t += dt * l.speed * (c.ff - 1);
+  const s = (c.i * l.gap + l.t) % loop;
+  if (inp.jump || s > l.length - 3) {   // at the top: off the chair and onto the snow
+    if (liftT) return;
+    liftT = 1; $('fade').classList.add('on');
+    const near = c.near;
+    setTimeout(() => { cbLift = near; respawn(); $('fade').classList.remove('on'); toast('Top of ' + cbs.lifts[near].L.name, '', 1500); liftT = 0; }, 600);
+    return;
+  }
+  // the seat: the cable point, down the hanger, on the left place of the bench
+  l.at(s, _seat).addScaledVector(l.side, -l.gauge - 0.5);
+  _seat.y -= l.hang - 0.1;
+  const dir = l.L.dir;
+  _seat.x += dir.x * 0.12; _seat.z += dir.z * 0.12;
+  skier.pos.copy(_seat); skier.vel.set(0, 0, 0); skier.yaw = l.yaw;
+  // put the hips on the seat: the model's feet are its origin, so lift it by the hip height
+  _cq.setFromAxisAngle(UP, l.yaw);
+  skier.pivot.quaternion.copy(_cq); skier.offset.position.set(0, 0, 0);
+  skier.obj.position.set(0, 0, 0); skier.obj.updateMatrixWorld(true);
+  skier.rig.b.pelvis ? skier.rig.b.pelvis.bone.getWorldPosition(_hip) : skier.rig.b.hips.bone.getWorldPosition(_hip);
+  skier.obj.position.copy(_seat).sub(_hip);
+  cbLiftDist = 0;
+  c.ang = clamp(c.ang + (inp.steer || 0) * dt * 1.4, -1.6, 1.6);   // steer to look around
+  $('altline').innerHTML = `<b>${l.L.name}</b> · ${Math.max(0, Math.round((l.length - s) / l.length * l.L.rise * 3.281)).toLocaleString()} ft to the top${c.ff > 6 ? ' · ⏩' : ''}`;
+}
+let snapChairCamera = false;
+const _cp = new THREE.Vector3(), _cl = new THREE.Vector3();
+function chairCamera(dt) {
+  const l = chair.l, d = l.L.dir, a = chair.ang + 0.45;
+  // behind and a little above the chair, looking up the line past it
+  const bx = -(d.x * Math.cos(a) - d.z * Math.sin(a)), bz = -(d.z * Math.cos(a) + d.x * Math.sin(a));
+  _cp.set(_seat.x + bx * 6.5, _seat.y + 2.9, _seat.z + bz * 6.5);
+  _cl.set(_seat.x + d.x * 22, _seat.y - 2.5, _seat.z + d.z * 22);
+  if (snapChairCamera) { camPos.copy(_cp); camLook.copy(_cl); snapChairCamera = false; }
+  camPos.lerp(_cp, 1 - Math.exp(-6 * dt)); camLook.lerp(_cl, 1 - Math.exp(-6 * dt));
+  camera.position.copy(camPos); camera.up.set(0, 1, 0); camera.lookAt(camLook);
 }
 const DIFF_NAME = ['', 'Easier', 'More difficult', 'Most difficult', 'Expert', 'Extreme terrain'];
 const DIFF_ICON = ['', '<i class="dg"></i>', '<i class="db"></i>', '<i class="dk"></i>', '<i class="dk"></i><i class="dk"></i>', '<i class="dk"></i><i class="dk"></i>'];
