@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug } from './world.js';
 import { Skier } from './skier.js';
 import { buildProps } from './props.js';
+import { Crowd } from './npc.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -103,6 +104,16 @@ tracks.frustumCulled = false; tracks.receiveShadow = true;
 scene.add(tracks);
 let trackHead = 0, lastTrack = null;
 
+// both skis cut a line; a hockey stop scrapes one wide band. Returns the new last contact points.
+function laySkiTracks(sk, prev) {
+  if (sk.mode !== 'ground') return null;
+  const [a, b] = sk.skiPoints();
+  const skid = sk.p.brake > 0.3, tw = 0.05 + sk.p.pizza * 0.05;
+  if (!prev) return [a, b];
+  if (a.distanceTo(prev[0]) <= 0.5) return prev;
+  if (a.distanceTo(prev[0]) < 4) { addTrack(prev[0], a, skid ? 0.28 : tw); if (!skid) addTrack(prev[1], b, tw); }
+  return [a, b];
+}
 function addTrack(a, b, w) {
   const P = trackGeo.attributes.position, i = trackHead % TRACK_MAX;
   const d = new THREE.Vector3().subVectors(b, a); d.y = 0;
@@ -250,6 +261,7 @@ import('../models/skier-model.js').then(({ default: b64 }) => {
   $('loadbar').style.width = '70%';
   const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   new GLTFLoader().parse(bin.buffer, '', g => {
+    crowd = new Crowd(scene, g.scene);
     skier = new Skier(g.scene);
     scene.add(skier.obj);
     respawn();
@@ -260,12 +272,13 @@ import('../models/skier-model.js').then(({ default: b64 }) => {
 }).catch(err => { $('go').textContent = 'Could not load the skier'; console.error(err); });
 
 // ---------------------------------------------------------------- loop
+let crowd = null;
 let last = performance.now(), acc = 0, liftT = 0, shake = 0, dip = 0, slowmo = 0;
 const STEP = 1 / 120;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
 const sim = (window.__sim = { mult: 1, fixed: 0 });
-window.__game = { get skier() { return skier; }, camera, ...debug, ground, tick: dt => tick(dt) };
+window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, camera, ...debug, ground, tick: dt => tick(dt) };
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -284,7 +297,12 @@ function tick(dt) {
 
   if (slowmo > 0) { slowmo -= dt; dt *= 0.35; }
   acc += dt;
-  while (acc >= STEP) { skier.step(STEP, inp); acc -= STEP; }
+  let steps = 0;
+  while (acc >= STEP) { skier.step(STEP, inp); acc -= STEP; steps++; }
+  if (crowd) {
+    crowd.update(dt, steps, STEP, skier.pos);
+    for (const n of crowd.list) n.lastTrack = n.s.obj.visible && n.s.pos.distanceTo(skier.pos) < 150 ? laySkiTracks(n.s, n.lastTrack) : null;
+  }
   skier.animate(Math.max(dt, 1 / 240), inp);
   props.update(dt);
 
@@ -316,13 +334,8 @@ function tick(dt) {
 
   // tracks + spray while on snow
   if (skier.mode === 'ground' && dt > 0) {
+    lastTrack = laySkiTracks(skier, lastTrack);
     const [a, b, f, s] = skier.skiPoints();
-    const skid = skier.p.brake > 0.3, tw = 0.05 + skier.p.pizza * 0.05;
-    if (!lastTrack) lastTrack = [a, b];
-    if (a.distanceTo(lastTrack[0]) > 0.5) {
-      if (a.distanceTo(lastTrack[0]) < 4) { addTrack(lastTrack[0], a, skid ? 0.28 : tw); if (!skid) addTrack(lastTrack[1], b, tw); }
-      lastTrack = [a, b];
-    }
     const sp = skier.speed;
     const amount = (skier.p.brake * 2.5 + skier.slip * 2 + Math.abs(skier.p.lean) * 0.6) * Math.min(1, sp / 8);
     if (Math.random() < amount * dt * 40) {
