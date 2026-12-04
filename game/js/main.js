@@ -659,7 +659,17 @@ function cbHud(dt) {
   cbHudT = 0.25;
   cbLiftDist = CB.liftDist(skier.pos.x, skier.pos.z);
   const t = CB.trailAt(skier.pos.x, skier.pos.z), ft = Math.round((skier.pos.y + CB.d.hmin) * 3.281);
-  $('altline').innerHTML = (t ? `${DIFF_ICON[t.d]} <b>${t.name}</b> · ` : '') + `${ft.toLocaleString()} ft`;
+  // the nearest lift you can still ski down to, with an arrow pointing to it from where the camera looks
+  let lift = null, ld = 1e9;
+  for (const l of cbs.lifts) { const b = l.L.bot, d = Math.hypot(b.x - skier.pos.x, b.z - skier.pos.z); if (b.y < skier.pos.y + 15 && d < ld) { ld = d; lift = l; } }
+  let to = '';
+  if (lift) {
+    const b = lift.L.bot, a = Math.atan2(b.x - skier.pos.x, b.z - skier.pos.z) - Math.atan2(camDir.x, camDir.z);
+    const deg = Math.round(((-a * 180 / Math.PI) % 360 + 540) % 360 - 180);   // screen: clockwise is right
+    const dist = ld < 1000 ? Math.round(ld / 10) * 10 + ' m' : (ld / 1000).toFixed(1) + ' km';
+    to = `<br><span class="lift"><i style="transform:rotate(${deg}deg)">↑</i> ${lift.L.name.replace(/ (Express|Lift|Chair)$/i, '')} lift · ${dist}</span>`;
+  }
+  $('altline').innerHTML = (t ? `${DIFF_ICON[t.d]} <b>${t.name}</b> · ` : '') + `${ft.toLocaleString()} ft` + to;
 }
 
 requestAnimationFrame(frame);
