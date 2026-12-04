@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Build the Crested Butte data the game loads (game/data/cb.json + game/data/cb.bin).
+"""Build the Crested Butte data the game loads (game/data/cb.json + game/data/cb-rasters.json).
 
 Sources (both free and open):
   - Elevation: AWS Terrain Tiles ("terrarium" PNGs), mostly USGS 3DEP 1/3 arc-second (~10 m) in the US.
   - Trails, lifts, forest: OpenStreetMap (ODbL), fetched with the OSM API map call for the resort's box.
 
 Output frame: metres, x = east, z = south (so -z is north), y = elevation above the lowest detail sample.
-  cb.bin holds, in order:
+  the rasters (cb-rasters.json, zlib + base64) hold, in order:
     detail heights  uint16 (decimetres above hmin), nx*nz, cell DETAIL_CELL m
     piste raster    uint8 pairs (groomed amount 0-255, difficulty 0-5), same grid
     forest raster   uint8 (tree density 0-255), same grid
@@ -182,8 +182,11 @@ fr = np.round(dens * 255).astype(np.uint8)
 blobs = [hq.tobytes(), pr.tobytes(), fr.tobytes(), bq.tobytes()]
 offs, o = [], 0
 for b in blobs: offs.append(o); o += len(b); o += (-o) % 4
-with open(os.path.join(OUT, 'cb.bin'), 'wb') as f:
-    for b in blobs: f.write(b); f.write(b'\0' * ((-f.tell()) % 4))
+raw = b''.join(b + b'\0' * ((-len(b)) % 4) for b in blobs)
+# the rasters ship as zlib-compressed base64 inside a JSON file (any static host serves .json; the browser
+# inflates them with DecompressionStream)
+import base64, zlib
+json.dump({'size': len(raw), 'zlib': base64.b64encode(zlib.compress(raw, 9)).decode()}, open(os.path.join(OUT, 'cb-rasters.json'), 'w'))
 meta = {'name': 'Crested Butte', 'origin': [lat0, lon0], 'detail': {'x0': X0, 'z0': Z0, 'nx': nx, 'nz': nz, 'cell': DETAIL_CELL, 'hmin': hmin},
         'back': {'x0': -BH, 'z0': -BH, 'nx': len(bxs), 'nz': len(bzs), 'cell': BACK_CELL, 'bmin': bmin},
         'offsets': {'height': offs[0], 'piste': offs[1], 'forest': offs[2], 'back': offs[3]},

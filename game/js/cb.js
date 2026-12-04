@@ -9,11 +9,14 @@ const TG = 8;   // collision grid cell, metres
 export async function loadCB(onProgress) {
   const base = new URL('../data/', import.meta.url);
   const meta = await fetch(new URL('cb.json', base)).then(r => r.json());
-  const res = await fetch(new URL('cb.bin', base));
-  // stream the 2 MB so the loading bar moves
+  const res = await fetch(new URL('cb-rasters.json', base));
+  // stream the download so the loading bar moves, then inflate the zlib data
   const total = +res.headers.get('content-length') || 0, reader = res.body.getReader(), chunks = []; let got = 0;
   for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; if (total && onProgress) onProgress(got / total); }
-  const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
+  const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
+  const { zlib } = JSON.parse(text);
+  const bytes = Uint8Array.from(atob(zlib), ch => ch.charCodeAt(0));
+  const buf = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
   return new Resort(meta, buf.buffer);
 }
 
