@@ -34,7 +34,7 @@ class Resort {
     this.B = new Float32Array(b.nx * b.nz); for (let i = 0; i < this.B.length; i++) this.B[i] = bq[i] / 10 + b.bmin - d.hmin;
     this.x0 = d.x0; this.z0 = d.z0; this.x1 = d.x0 + (d.nx - 1) * d.cell; this.z1 = d.z0 + (d.nz - 1) * d.cell;
     this.grid = new Map();
-    this.prepLifts(); this.placeTrees(); this.prepTrails();
+    this.prepLifts(); this.placeTrees(); this.prepTrails(); this.prepRoutes();
   }
 
   // ------------------------------------------------ terrain
@@ -95,8 +95,20 @@ class Resort {
   }
   // where you appear after riding a lift: a little past the top terminal, facing downhill
   spawn(L) {
-    const x = L.top.x + L.dir.x * 18, z = L.top.z + L.dir.z * 18;
-    return { x, z };
+    // start on the nearest groomed trail just below the top terminal, where people actually push off
+    const rt = this.routeTarget(L.top.x + L.dir.x * 10, L.top.z + L.dir.z * 10, 12);
+    if (rt && rt.dist < 110 && !this.treeHit(rt.x, rt.z, 2.5) && this.inside(rt.x, rt.z, 60)) return { x: rt.x, z: rt.z };
+    // otherwise step off to the side of the terminal, onto whichever side falls away, clear of trees
+    const sx = L.dir.z, sz = -L.dir.x;
+    let best = null;
+    for (const side of [-1, 1]) for (const r of [16, 24, 32]) for (const f of [6, 14, 0]) {
+      const x = L.top.x + L.dir.x * f + sx * side * r, z = L.top.z + L.dir.z * f + sz * side * r;
+      if (!this.inside(x, z, 60) || this.treeHit(x, z, 3)) continue;
+      // prefer a spot with room to ski: lower ground 20 m further out
+      const fall = this.ground(x, z) - this.ground(x + sx * side * 20, z + sz * side * 20);
+      if (!best || fall > best.fall) best = { x, z, fall };
+    }
+    return best || { x: L.top.x + L.dir.x * 18, z: L.top.z + L.dir.z * 18 };
   }
 
   // ------------------------------------------------ trees: from the real forest outlines
@@ -153,6 +165,48 @@ class Resort {
       }
     }
   }
+  // groomed trail centre lines, for the other skiers to follow down the mountain
+  prepRoutes() {
+    this.rgrid = new Map(); const G = 64;
+    this.routes = this.meta.pistes.filter(P => P.groomed && !P.area && P.p.length > 1).map(P => {
+      const pts = P.p.map(([x, z]) => ({ x, z, y: this.ground(x, z) }));
+      if (pts[0].y < pts[pts.length - 1].y) pts.reverse();   // top first
+      return { pts, d: P.d };
+    });
+    this.routes.forEach((R, ri) => R.pts.forEach((a, i) => {
+      if (i === R.pts.length - 1) return;
+      const b = R.pts[i + 1];
+      for (let gx = Math.floor(Math.min(a.x, b.x) / G); gx <= Math.floor(Math.max(a.x, b.x) / G); gx++)
+        for (let gz = Math.floor(Math.min(a.z, b.z) / G); gz <= Math.floor(Math.max(a.z, b.z) / G); gz++) {
+          const k = gx + ',' + gz; if (!this.rgrid.has(k)) this.rgrid.set(k, []); this.rgrid.get(k).push([ri, i]);
+        }
+    }));
+  }
+  // a point `ahead` metres further down the nearest groomed trail (within ~130 m), or null
+  routeTarget(x, z, ahead = 25, maxDiff = 5) {
+    let best = null, bd = 1e9; const G = 64, gx = Math.floor(x / G), gz = Math.floor(z / G);
+    for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {
+      const list = this.rgrid.get((gx + a) + ',' + (gz + b)); if (!list) continue;
+      for (const [ri, i] of list) {
+        const R = this.routes[ri]; if (R.d > maxDiff) continue;
+        const p = R.pts[i], q = R.pts[i + 1], vx = q.x - p.x, vz = q.z - p.z, l2 = vx * vx + vz * vz || 1;
+        const t = Math.min(1, Math.max(0, ((x - p.x) * vx + (z - p.z) * vz) / l2));
+        const dd = Math.hypot(x - p.x - vx * t, z - p.z - vz * t);
+        if (dd < bd) { bd = dd; best = { ri, i, t }; }
+      }
+    }
+    if (!best || bd > 130) return null;
+    const pts = this.routes[best.ri].pts; let i = best.i, t = best.t, left = ahead;
+    let cx = pts[i].x + (pts[i + 1].x - pts[i].x) * t, cz = pts[i].z + (pts[i + 1].z - pts[i].z) * t;
+    while (left > 0) {
+      const nx = pts[i + 1].x, nz = pts[i + 1].z, seg = Math.hypot(nx - cx, nz - cz);
+      if (seg >= left) { cx += (nx - cx) * left / seg; cz += (nz - cz) * left / seg; break; }
+      left -= seg; cx = nx; cz = nz; i++;
+      if (i >= pts.length - 1) break;
+    }
+    return { x: cx, z: cz, dist: bd };
+  }
+
   // the named trail you're on (nearest centre line within ~its half width), or null
   trailAt(x, z) {
     const list = this.tgrid.get(Math.floor(x / 64) + ',' + Math.floor(z / 64));

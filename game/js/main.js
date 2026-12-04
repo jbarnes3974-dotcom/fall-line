@@ -290,7 +290,7 @@ function togglePause() {
 if (CB) {   // intro card for the real mountain
   document.body.classList.add('cb');
   document.querySelector('#intro header p').textContent = 'Crested Butte, Colorado. Real terrain, trails and lifts. Beta.';
-  document.querySelector('#intro .sub').textContent = 'Terrain from USGS elevation data; trails, lifts and forest from OpenStreetMap. You start at the top of Silver Queen. Ski to the bottom of any lift and stop beside it to ride up; Esc lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. No other skiers or park here yet.';
+  document.querySelector('#intro .sub').textContent = 'Terrain from USGS elevation data; trails, lifts and forest from OpenStreetMap. You start at the top of Silver Queen. Ski to the bottom of any lift and stop beside it to ride up; Esc lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. Other skiers follow the groomed trails. No terrain park here yet.';
   $('mode').textContent = '← Back to the practice hill'; $('mode').href = '?';
   document.title = 'Fall Line: Crested Butte (beta)';
 }
@@ -316,7 +316,8 @@ import('../models/skier-model.js').then(({ default: b64 }) => {
   $('loadbar').style.width = '70%';
   const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   new GLTFLoader().parse(bin.buffer, '', g => {
-    if (!CB) { crowd = new Crowd(scene, g.scene); course.attachGhost(new Skier(cloneSkinned(g.scene))); }
+    crowd = new Crowd(scene, g.scene, CB ? 10 : 7);
+    if (!CB) course.attachGhost(new Skier(cloneSkinned(g.scene)));
     skier = new Skier(g.scene);
     scene.add(skier.obj);
     respawn();

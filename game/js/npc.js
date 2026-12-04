@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { Skier } from './skier.js';
-import { runCenter, RUN_HALF, START_Z, END_Z, PARK_Z0, PARK_Z1, kickers, ground, treeHit, MOGULS } from './world.js';
+import { runCenter, RUN_HALF, START_Z, END_Z, PARK_Z0, PARK_Z1, kickers, ground, treeHit, MOGULS, CB, normal } from './world.js';
+const _n = new THREE.Vector3();
 
 const OUTFITS = [
   { Jacket: 0x2f6fb5, StripeRust: 0xefe4cc, StripeCream: 0x1f2c45, Pants: 0x1b1b1f, Helmet: 0x1b1b1f, Lens: 0x6fb7e0 },
@@ -41,7 +42,8 @@ export class Crowd {
       const style = STYLES[kinds[i % kinds.length]];
       const npc = { s, kind: kinds[i % kinds.length], style, phase: Math.random() * 6.28, side: Math.random() < 0.5 ? -1 : 1, wait: 0, spinGoal: 0, lastTrack: null };
       scene.add(s.obj);
-      this.place(npc, START_Z + 30 + (END_Z - START_Z - 80) * (i + 0.5) / count);
+      if (CB) { if (npc.kind === 'park') { npc.kind = 'cruiser'; npc.style = STYLES.cruiser; } this.placeCB(npc, null); }
+      else this.place(npc, START_Z + 30 + (END_Z - START_Z - 80) * (i + 0.5) / count);
       this.list.push(npc);
     }
   }
@@ -52,6 +54,39 @@ export class Crowd {
     npc.s.vel.copy(npc.s.forward).multiplyScalar(npc.style.speed * 0.6);
     npc.s.obj.visible = true;
     npc.useJibs = npc.kind === 'park' && Math.random() < 0.45;   // some laps through the rails instead of the jumps
+  }
+
+  // Crested Butte: start below the top of a lift near you (people unloading and pushing off)
+  placeCB(npc, playerPos) {
+    const lifts = CB.lifts.filter(L => !playerPos || Math.hypot(L.top.x - playerPos.x, L.top.z - playerPos.z) < 1400);
+    const L = (lifts.length ? lifts : CB.lifts)[Math.floor(Math.random() * (lifts.length || CB.lifts.length))];
+    const sp = CB.spawn(L), a = Math.random() * 6.28, r = 6 + Math.random() * 25;
+    npc.s.reset(sp.x + Math.cos(a) * r, sp.z + Math.sin(a) * r);
+    npc.s.vel.copy(npc.s.forward).multiplyScalar(2);
+    npc.s.obj.visible = true; npc.useJibs = false;
+  }
+  // on the real mountain: follow the fall line in a rhythm of turns, drift toward groomed snow, avoid trees
+  thinkCB(npc, inp) {
+    const s = npc.s, st = npc.style, sp = s.speed;
+    normal(s.pos.x, s.pos.z, _n);
+    const down = Math.atan2(_n.x, _n.z), travel = sp > 1 ? Math.atan2(s.vel.x, s.vel.z) : s.yaw;
+    // follow the nearest groomed trail down the mountain (beginners stick to greens and blues); off it, head down the fall line
+    npc.phase += (sp / st.period) * Math.PI * (1 / 60) * 1.4;
+    const fast = sp > st.speed;
+    const rt = CB.routeTarget(s.pos.x, s.pos.z, 22 + sp, npc.kind === 'beginner' ? 2 : 3);
+    const aim = rt ? Math.atan2(rt.x - s.pos.x, rt.z - s.pos.z) : down;
+    // turns across the trail to hold speed, narrower when well off the centre line so they come back to it
+    const want = aim + Math.sin(npc.phase) * (fast ? 1.0 : 0.55) * (rt && rt.dist > 15 ? 0.4 : 1);
+    let err = Math.atan2(Math.sin(want - travel), Math.cos(want - travel));
+    for (const t of [0.6, 1.2, 2.0]) {
+      const ax = s.pos.x + s.vel.x * t, az = s.pos.z + s.vel.z * t, hit = treeHit(ax, az, 1.6);
+      if (hit) { const side = (hit.x - ax) * Math.cos(travel) - (hit.z - az) * Math.sin(travel); err += (side > 0 ? -1 : 1) * 0.9 / t; break; }
+    }
+    inp.steer = Math.max(-1, Math.min(1, err * 2.2));
+    if (sp > st.speed * 1.15) inp.brake = true;
+    if (sp < 2.5) inp.up = true;
+    if (s.switch) { inp.brake = sp > 3; inp.up = sp < 3; }
+    return inp;
   }
 
   // the brain: returns the same input object the keyboard produces
@@ -66,6 +101,7 @@ export class Crowd {
     }
     if (s.mode === 'crash') return inp;
     if (s.mode === 'rail') { inp.steer = Math.max(-1, Math.min(1, -(s.bal * 2.4 + s.balV * 0.7) + (Math.random() - 0.5) * 0.6)); return inp; }
+    if (CB) return this.thinkCB(npc, inp);
 
     // where to aim: a rhythm of turns around a lane down the run
     const z = s.pos.z, look = 9 + sp * 0.6;
@@ -120,12 +156,12 @@ export class Crowd {
   update(dt, steps, STEP, playerPos) {
     for (const npc of this.list) {
       const s = npc.s;
-      if (npc.wait > 0) { npc.wait -= dt; if (npc.wait <= 0) this.place(npc, START_Z + 10 + Math.random() * 40); continue; }
+      if (npc.wait > 0) { npc.wait -= dt; if (npc.wait <= 0) { if (CB) this.placeCB(npc, playerPos); else this.place(npc, START_Z + 10 + Math.random() * 40); } continue; }
       for (let i = 0; i < steps; i++) s.step(STEP, this.think(npc));
       s.events.length = 0;
       // past the bottom (or lost in the trees): onto the lift, back at the top a little later
-      const off = Math.abs(s.pos.x - runCenter(s.pos.z)) > RUN_HALF + 25;
-      if (s.pos.z > END_Z - 5 || off || (s.speed < 0.3 && s.mode === 'ground' && (npc.stuck = (npc.stuck || 0) + dt) > 8)) {
+      const off = CB ? !CB.inside(s.pos.x, s.pos.z, 60) || s.pos.distanceTo(playerPos) > 900 : Math.abs(s.pos.x - runCenter(s.pos.z)) > RUN_HALF + 25;
+      if ((!CB && s.pos.z > END_Z - 5) || off || (s.speed < 0.3 && s.mode === 'ground' && (npc.stuck = (npc.stuck || 0) + dt) > 8)) {
         npc.stuck = 0; npc.wait = 6 + Math.random() * 20; s.obj.visible = false; continue;
       }
       if (s.speed > 0.3) npc.stuck = 0;
