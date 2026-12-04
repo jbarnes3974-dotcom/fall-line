@@ -341,9 +341,23 @@ function buildTerrain() {
   const tex = snowTexture();
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, bumpMap: tex, bumpScale: 0.6, map: tex });
   snowShader(m);
-  const mesh = new THREE.Mesh(g, m);
-  mesh.receiveShadow = true;
-  return mesh;
+  // split into strips down the hill so the GPU skips the parts behind the camera; they share one vertex buffer
+  const group = new THREE.Group(); group.material = m;
+  const ROWS = 24;
+  for (let j0 = 0; j0 < NZ - 1; j0 += ROWS) {
+    const j1 = Math.min(NZ - 1, j0 + ROWS);
+    const cg = new THREE.BufferGeometry();
+    for (const k in g.attributes) cg.setAttribute(k, g.attributes[k]);
+    cg.setIndex(new THREE.BufferAttribute(idx.slice(j0 * (NX - 1) * 6, j1 * (NX - 1) * 6), 1));
+    let lo = Infinity, hi = -Infinity;
+    for (let k = j0 * NX; k < (j1 + 1) * NX; k++) { lo = Math.min(lo, pos[k * 3 + 1]); hi = Math.max(hi, pos[k * 3 + 1]); }
+    cg.boundingBox = new THREE.Box3(new THREE.Vector3(X0, lo, Z0 + j0 * CELL), new THREE.Vector3(X1, hi, Z0 + j1 * CELL));
+    cg.boundingSphere = cg.boundingBox.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(cg, m);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
 }
 
 function buildKickers() {
@@ -417,15 +431,23 @@ function treeGeometry() {
 function buildTrees() {
   const g = treeGeometry();
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
-  const mesh = new THREE.InstancedMesh(g, m, trees.length);
   const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-  trees.forEach((t, i) => {
-    q.setFromEuler(e.set(t.lean, t.rot, t.lean * 0.5));
-    M.compose(new THREE.Vector3(t.x, terrainHeight(t.x, t.z) - 0.3, t.z), q, new THREE.Vector3(t.s, t.s * (0.9 + (t.rot % 0.4)), t.s));
-    mesh.setMatrixAt(i, M);
-  });
-  mesh.castShadow = true; mesh.receiveShadow = true;
-  return mesh;
+  // one instanced batch per 120 m of hill, so batches off screen aren't drawn
+  const group = new THREE.Group(), BAND = 120;
+  for (let z0 = Z0; z0 < Z1; z0 += BAND) {
+    const list = trees.filter(t => t.z >= z0 && t.z < z0 + BAND);
+    if (!list.length) continue;
+    const mesh = new THREE.InstancedMesh(g, m, list.length);
+    list.forEach((t, i) => {
+      q.setFromEuler(e.set(t.lean, t.rot, t.lean * 0.5));
+      M.compose(new THREE.Vector3(t.x, terrainHeight(t.x, t.z) - 0.3, t.z), q, new THREE.Vector3(t.s, t.s * (0.9 + (t.rot % 0.4)), t.s));
+      mesh.setMatrixAt(i, M);
+    });
+    mesh.computeBoundingSphere();
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
 }
 
 function buildMountains() {

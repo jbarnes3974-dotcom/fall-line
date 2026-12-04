@@ -52,10 +52,24 @@ button:disabled{background:#8b8f99;cursor:progress}
 #balance{position:fixed;left:50%;bottom:16vh;width:220px;height:10px;margin-left:-110px;border-radius:5px;background:rgba(31,44,69,.55);opacity:0;transition:opacity .15s;pointer-events:none}
 #balance.on{opacity:1}#balance::before{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:rgba(255,255,255,.6)}
 #balance i{position:absolute;top:-3px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--mustard);box-shadow:0 0 0 2px var(--cream);left:50%}
+/* touch controls (phones and tablets): steer by dragging on the left, buttons on the right */
+#touch{position:fixed;inset:0;pointer-events:none;display:none;user-select:none;-webkit-user-select:none;touch-action:none}
+.touch.riding #touch{display:block}.touch .keys:not(.tkeys){display:none}.tkeys{display:none}.touch .tkeys{display:grid}.touch #hud .big{font-size:44px}.touch #hint{display:none}
+#pad{position:absolute;left:0;bottom:0;width:45%;height:55%;pointer-events:auto;touch-action:none}
+#pad .ring{position:absolute;width:132px;height:132px;margin:-66px 0 0 -66px;border-radius:50%;border:2px solid rgba(255,255,255,.55);background:rgba(31,44,69,.18);opacity:0;transition:opacity .15s}
+#pad.on .ring{opacity:1}#pad .knob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:rgba(239,228,204,.9)}
+#pad .tip{position:absolute;left:max(4vw,16px);bottom:max(18vh,110px);color:#fff;font-size:13px;text-shadow:0 1px 6px rgba(15,22,38,.5)}
+#btns{position:absolute;right:max(3vw,12px);bottom:max(3vw,12px);display:grid;grid-template-columns:repeat(2,74px);gap:12px;pointer-events:auto}
+#btns button{width:74px;height:74px;min-height:0;border-radius:50%;font:900 15px/1 "Big Shoulders Display",Impact,sans-serif;letter-spacing:.5px;background:rgba(239,228,204,.82);color:var(--navy);border:2px solid rgba(31,44,69,.35);touch-action:none}
+#btns button.down{background:var(--mustard);color:var(--navy)}#btns #tJump{background:rgba(180,68,42,.88);color:var(--cream)}#btns #tJump.down{background:#8a3220}
+#tPause{position:absolute;left:max(2.5vw,12px);top:max(2.5vw,12px);width:46px;height:46px;min-height:0;border-radius:50%;font-size:20px;background:rgba(31,44,69,.55);color:var(--cream);pointer-events:auto;padding:0}
+.touch #hud{bottom:auto;top:max(2.5vw,12px);left:72px}
 #fade{position:fixed;inset:0;background:#f4f7fb;opacity:0;transition:opacity .8s;pointer-events:none}#fade.on{opacity:1}
 @media(max-width:600px){#intro,#pause{align-items:flex-end;background:linear-gradient(0deg,rgba(31,44,69,.6),rgba(31,44,69,0))}#tally{position:fixed;right:max(2.5vw,14px);top:max(2.5vw,14px);color:#fff;text-align:right;text-shadow:0 1px 8px rgba(15,22,38,.45);pointer-events:none;display:flex;flex-direction:column;align-items:flex-end}
 #tally .lbl{font-size:13px;opacity:.9}#tally .big{font-size:40px}#combo{font:600 15px Barlow,sans-serif;color:var(--mustard);min-height:1.2em}
 #hint{display:none}#hud .big{font-size:48px}}
+@media(max-height:560px){.card h1{font-size:38px}.card header{padding:12px 20px 12px}.card header p{display:none}.card .body{padding:16px 20px 14px}
+.keys{font-size:13px;gap:4px 12px;margin-bottom:12px}.sub{display:none}#go{position:sticky;bottom:0}.card{max-height:calc(100vh - 20px)}#intro{padding:10px max(3vw,10px)}}
 @media(prefers-reduced-motion:reduce){#callout,#fade{transition:none}#callout.pop b{animation:none}}
 </style>
 </head>
@@ -67,6 +81,11 @@ button:disabled{background:#8b8f99;cursor:progress}
   <div class="run"><div id="bar"></div></div><div class="alt"><span id="alt">0</span> m above the base</div></div>
 <div id="hint">R back to top · C camera · T trick names · M sound · Esc pause</div>
 <div id="callout"><b></b><small></small></div>
+<div id="touch" aria-hidden="true">
+  <div id="pad"><div class="ring"><div class="knob"></div></div><div class="tip">Drag here to carve</div></div>
+  <div id="btns"><button id="tUp">TUCK</button><button id="tGrab">GRAB</button><button id="tDown">BRAKE</button><button id="tJump">JUMP</button></div>
+  <button id="tPause" aria-label="Pause">II</button>
+</div>
 <div id="balance"><i></i></div>
 <div id="fade"></div>
 
@@ -84,6 +103,14 @@ button:disabled{background:#8b8f99;cursor:progress}
         <dt><kbd>Shift</kbd></dt><dd>Grab in the air (you rotate a bit faster)</dd>
         <dt>Rails</dt><dd>Ride up the snow ramp onto the box or rail in the middle of the park. Tap the other way from the side you're tipping to stay on. Hop and turn a quarter on for a boardslide</dd>
         <dt>Switch</dt><dd>Land a 180 and you ride backwards. Spin again, or slow down and press up to turn around</dd>
+      </dl>
+      <dl class="keys tkeys">
+        <dt>Drag left side</dt><dd>Carve: drag further to turn harder</dd>
+        <dt>Tuck</dt><dd>Skate when stopped, pole when slow, tuck when fast</dd>
+        <dt>Brake</dt><dd>Pizza when slow, hockey stop when fast</dd>
+        <dt>Jump</dt><dd>Hold to load, let go to pop</dd>
+        <dt>In the air</dt><dd>Drag to spin, let go to line up. Tuck or Brake flips off jumps. Grab for style</dd>
+        <dt>Rails</dt><dd>Ride onto the box or rail mid-park and drag against the way you tip</dd>
       </dl>
       <div class="load"><div id="loadbar"></div></div>
       <button id="go" disabled>Loading the skier…</button>

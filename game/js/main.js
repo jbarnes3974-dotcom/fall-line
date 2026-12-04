@@ -11,7 +11,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 // ---------------------------------------------------------------- renderer + scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));   // adjusted on the fly by adaptQuality()
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -68,13 +68,40 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => { keys.clear(); if (state === 'ride') togglePause(); });
 
+// touch: drag on the left half to steer (how far you drag is how hard you turn), buttons on the right
+const touch = { steer: 0, up: false, brake: false, jump: false, grab: false };
+if (matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window) document.body.classList.add('touch');
+{
+  const pad = $('pad'), ring = pad.querySelector('.ring'), knob = pad.querySelector('.knob');
+  let id = null, x0 = 0;
+  pad.addEventListener('pointerdown', e => {
+    id = e.pointerId; x0 = e.clientX; try { pad.setPointerCapture(id); } catch (err) {} pad.classList.add('on');
+    const r = pad.getBoundingClientRect(); ring.style.left = (e.clientX - r.left) + 'px'; ring.style.top = (e.clientY - r.top) + 'px'; knob.style.transform = '';
+    pad.querySelector('.tip').style.display = 'none';
+  });
+  pad.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    const dx = clamp(e.clientX - x0, -55, 55);
+    touch.steer = clamp(-dx / 45, -1, 1);
+    knob.style.transform = `translateX(${dx}px)`;
+  });
+  const end = e => { if (e.pointerId !== id) return; id = null; touch.steer = 0; pad.classList.remove('on'); };
+  pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
+  for (const [bid, key] of [['tUp', 'up'], ['tDown', 'brake'], ['tJump', 'jump'], ['tGrab', 'grab']]) {
+    const b = $(bid);
+    const set = v => e => { e.preventDefault(); touch[key] = v; b.classList.toggle('down', v); if (v) { sound.init(); sound.resume(); if (state === 'ready') start(); } };
+    b.addEventListener('pointerdown', set(true)); b.addEventListener('pointerup', set(false));
+    b.addEventListener('pointercancel', set(false)); b.addEventListener('pointerleave', set(false));
+  }
+  $('tPause').addEventListener('click', () => togglePause());
+}
 function readInput() {
   if (sim.input) return sim.input;
   const k = c => keys.has(c);
   const inp = {
-    steer: (k('ArrowLeft') || k('KeyA') ? 1 : 0) - (k('ArrowRight') || k('KeyD') ? 1 : 0),
-    up: k('ArrowUp') || k('KeyW'), brake: k('ArrowDown') || k('KeyS'),
-    jump: k('Space') || k('KeyK'), grab: k('ShiftLeft') || k('ShiftRight') || k('KeyJ'),
+    steer: (k('ArrowLeft') || k('KeyA') ? 1 : 0) - (k('ArrowRight') || k('KeyD') ? 1 : 0) || touch.steer,
+    up: k('ArrowUp') || k('KeyW') || touch.up, brake: k('ArrowDown') || k('KeyS') || touch.brake,
+    jump: k('Space') || k('KeyK') || touch.jump, grab: k('ShiftLeft') || k('ShiftRight') || k('KeyJ') || touch.grab,
   };
   const pad = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
   if (pad) {
@@ -220,10 +247,10 @@ function start() {
   if (state === 'loading') return;
   sound.init(); sound.resume();
   $('intro').hidden = true; $('pause').hidden = true;
-  state = 'ride'; last = performance.now();
+  state = 'ride'; last = performance.now(); document.body.classList.add('riding');
 }
 function togglePause() {
-  if (state === 'ride') { state = 'paused'; $('pause').hidden = false; }
+  if (state === 'ride') { state = 'paused'; $('pause').hidden = false; document.body.classList.remove('riding'); }
   else if (state === 'paused') start();
 }
 $('go').addEventListener('click', start);
@@ -250,11 +277,26 @@ const STEP = 1 / 120;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
 const sim = (window.__sim = { mult: 1, fixed: 0 });
-window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, sound, camera, ...debug, ground, tick: dt => tick(dt) };
+window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, sound, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
 
+// automatic quality: if frames run slow, draw fewer pixels (then cheaper shadows); if there's headroom, go back up
+const MAX_PR = Math.min(devicePixelRatio, 2);
+let pr = MAX_PR, qT = 0, qN = 0, lowShadows = false;
+function adaptQuality(raw) {
+  if (state !== 'ride' || sim.mult !== 1 || raw > 0.25) return;
+  qT += raw; qN++;
+  if (qT < 2.5) return;
+  const avg = qT / qN; qT = 0; qN = 0;
+  if (avg > 1 / 45) {
+    if (pr > 0.75) { pr = Math.max(0.75, pr - 0.25); renderer.setPixelRatio(pr); }
+    else if (!lowShadows) { lowShadows = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+  } else if (avg < 1 / 58 && pr < MAX_PR) { pr = Math.min(MAX_PR, pr + 0.25); renderer.setPixelRatio(pr); }
+}
 function frame(now) {
   requestAnimationFrame(frame);
-  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const raw = (now - last) / 1000;
+  let dt = Math.min(0.05, raw); last = now;
+  adaptQuality(raw);
   if (!skier) { renderer.render(scene, camera); return; }
   if (sim.fixed) dt = sim.fixed;
   for (let k = 0; k < sim.mult; k++) tick(k === sim.mult - 1 ? dt : dt);
