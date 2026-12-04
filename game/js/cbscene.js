@@ -2,7 +2,8 @@
 // far away), the wide backdrop of the surrounding peaks, the forest, and the nine chairlifts with moving chairs.
 import * as THREE from 'three';
 import { snowShader, snowTexture, treeGeometry } from './world.js';
-import { tint, painted, towerGeometry, chairGeometry, riderGeometry, stationGeometry } from './props.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { tint, painted, towerGeometry, chairGeometry, riderGeometry, stationGeometry, FONT } from './props.js';
 
 const CH = 32, FAR_STRIDE = 4, LOD_DIST = 650;
 const GAUGE = 2.7, HANG = 2.5;
@@ -137,7 +138,7 @@ export function buildCB(scene, R) {
     near.computeBoundingSphere(); far.computeBoundingSphere();
     near.castShadow = true; near.receiveShadow = true;
     group.add(near, far);
-    forest.push({ near, far, cx: cx / list.length, cz: cz / list.length });
+    forest.push({ near, far, bx: (Math.floor(list[0].x / TB) + 0.5) * TB, bz: (Math.floor(list[0].z / TB) + 0.5) * TB });
   }
 
   // ---------------------------------------------- lifts
@@ -214,16 +215,79 @@ export function buildCB(scene, R) {
     }
   }
 
+  // ---------------------------------------------- trail signs: one at the top of every named trail
+  const signs = [];
+  {
+    const byName = new Map();
+    for (const P of R.meta.pistes) if (P.name) { if (!byName.has(P.name)) byName.set(P.name, []); byName.get(P.name).push(P); }
+    const COLS = 8, ROWS = 24, CW = 256, CHh = 85, cv = document.createElement('canvas'); cv.width = COLS * CW; cv.height = ROWS * CHh;
+    const atlas = new THREE.CanvasTexture(cv); atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = 4;
+    for (const [name, list] of byName) {
+      if (signs.length >= COLS * ROWS) break;
+      // the highest end of any piece of this trail is where you'd meet the sign
+      let best = null;
+      for (const P of list) for (const [k, nb] of [[0, 1], [P.p.length - 1, P.p.length - 2]]) {
+        const [x, z] = P.p[k], y = R.ground(x, z);
+        if (!best || y > best.y) best = { x, z, y, nx: P.p[nb][0], nz: P.p[nb][1], P };
+      }
+      const dx = best.nx - best.x, dz = best.nz - best.z, dl = Math.hypot(dx, dz) || 1;
+      const half = best.P.area ? 6 : ({ 1: 17, 2: 19, 3: 15, 4: 12, 5: 9 }[best.P.d] || 15);
+      const sx = best.x + (-dz / dl) * (half + 2), sz = best.z + (dx / dl) * (half + 2);
+      if (!R.inside(sx, sz, 10)) continue;
+      signs.push({ name, d: best.P.d, x: sx, z: sz, yaw: Math.atan2(-dx / dl, -dz / dl), cell: signs.length });
+    }
+    const paint = () => {
+      const g = cv.getContext('2d');
+      for (const sg of signs) {
+        const x0 = (sg.cell % COLS) * CW, y0 = Math.floor(sg.cell / COLS) * CHh;
+        g.fillStyle = '#efe4cc'; g.fillRect(x0, y0, CW, CHh);
+        g.fillStyle = '#1f2c45'; g.fillRect(x0, y0, CW, 6); g.fillRect(x0, y0 + CHh - 6, CW, 6);
+        // the standard North American difficulty symbols
+        const cx = x0 + 34, cy = y0 + CHh / 2;
+        if (sg.d === 1) { g.fillStyle = '#2f9a55'; g.beginPath(); g.arc(cx, cy, 20, 0, 7); g.fill(); }
+        else if (sg.d === 2) { g.fillStyle = '#2f5fa8'; g.fillRect(cx - 19, cy - 19, 38, 38); }
+        else { g.fillStyle = '#111'; const n = sg.d >= 4 ? 2 : 1, r = n === 2 ? 13 : 19;
+          for (let k = 0; k < n; k++) { const ox = cx + (n === 2 ? (k ? 13 : -13) : 0); g.beginPath(); g.moveTo(ox, cy - r - 4); g.lineTo(ox + r, cy); g.lineTo(ox, cy + r + 4); g.lineTo(ox - r, cy); g.fill(); } }
+        g.fillStyle = '#1f2c45'; g.textBaseline = 'middle';
+        let size = 40; g.font = `900 ${size}px ${FONT}`;
+        while (g.measureText(sg.name.toUpperCase()).width > CW - 80 && size > 18) { size -= 2; g.font = `900 ${size}px ${FONT}`; }
+        g.fillText(sg.name.toUpperCase(), x0 + 66, cy + 2);
+        if (sg.d === 5) { g.fillStyle = '#b4442a'; g.font = `700 14px ${FONT}`; g.fillText('EXTREME TERRAIN', x0 + 66, y0 + CHh - 16); }
+      }
+      atlas.needsUpdate = true;
+    };
+    paint(); if (document.fonts) document.fonts.ready.then(paint);
+    const W = 1.8, Hh = 0.6, POST = 1.5, boards = [], posts = [];
+    for (const sg of signs) {
+      const gy = R.ground(sg.x, sg.z);
+      const b = new THREE.PlaneGeometry(W, Hh);
+      const u0 = (sg.cell % COLS) / COLS, v1 = 1 - Math.floor(sg.cell / COLS) / ROWS, du = 1 / COLS, dv = 1 / ROWS, uv = b.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * du, v1 - dv + uv.getY(i) * dv);
+      b.translate(0, POST + Hh / 2, 0); b.rotateY(sg.yaw); b.translate(sg.x, gy, sg.z); boards.push(b);
+      const back = new THREE.BoxGeometry(W + 0.08, Hh + 0.08, 0.05); back.translate(0, POST + Hh / 2, -0.04); back.rotateY(sg.yaw); back.translate(sg.x, gy, sg.z); posts.push(tint(back, 0x5c4030));
+      for (const o of [-W / 2 + 0.15, W / 2 - 0.15]) { const p = new THREE.CylinderGeometry(0.05, 0.05, POST + Hh, 5); p.translate(o, (POST + Hh) / 2 - 0.2, -0.08); p.rotateY(sg.yaw); p.translate(sg.x, gy, sg.z); posts.push(tint(p, 0x5c4030)); }
+      R.addObstacle({ x: sg.x, z: sg.z, r: 0.9, top: 2, kind: 'Sign' });
+    }
+    if (signs.length) {
+      const bm = new THREE.Mesh(mergeGeometries(boards), new THREE.MeshStandardMaterial({ map: atlas, roughness: 0.8 }));
+      const pm = new THREE.Mesh(mergeGeometries(posts), painted);
+      bm.castShadow = pm.castShadow = true;
+      group.add(bm, pm);
+    }
+  }
+
   function update(dt, cam) {
+    // distance from the camera to the nearest edge of a chunk, so things right beside you are never the coarse version
+    const edge = (cx, cz, half) => Math.hypot(Math.max(0, Math.abs(cam.x - cx) - half), Math.max(0, Math.abs(cam.z - cz) - half));
     for (const ch of chunks) {
-      const far = Math.hypot(cam.x - ch.cx, cam.z - ch.cz) > LOD_DIST;
+      const far = edge(ch.cx, ch.cz, CH * c / 2) > LOD_DIST - 128;
       ch.near.visible = !far; ch.far.visible = far;
     }
     for (const f of forest) {
-      const dd = Math.hypot(cam.x - f.cx, cam.z - f.cz);
-      f.near.visible = dd < 300; f.far.visible = dd >= 300 && dd < 2200;
+      const dd = edge(f.bx, f.bz, TB / 2);
+      f.near.visible = dd < 180; f.far.visible = dd >= 180 && dd < 2000;
     }
     updateLifts(dt, cam);
   }
-  return { update, lifts };
+  return { update, lifts, signs };
 }
