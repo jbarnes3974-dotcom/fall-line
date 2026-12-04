@@ -274,6 +274,8 @@ import('../models/skier-model.js').then(({ default: b64 }) => {
 let crowd = null;
 let last = performance.now(), acc = 0, liftT = 0, shake = 0, dip = 0, slowmo = 0;
 const STEP = 1 / 120;
+const UP = new THREE.Vector3(0, 1, 0);
+let camRoll = 0;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
 const sim = (window.__sim = { mult: 1, fixed: 0 });
@@ -374,22 +376,32 @@ function tick(dt) {
   // camera: chase behind the direction of travel, keep above the snow
   const sp = skier.speed;
   const travel = new THREE.Vector3(skier.vel.x, 0, skier.vel.z);
+  // lead into turns a little, so you see where you're carving to rather than where you were
+  if (sp > 2.5 && skier.mode === 'ground') travel.applyAxisAngle(UP, clamp(skier.yawRate * 0.22, -0.3, 0.3));
   const want = sp > 2.5 && skier.mode !== 'crash' ? travel.normalize() : skier.mode === 'air' ? camDir.clone() : skier.forward.multiplyScalar(skier.switch ? -1 : 1);
   camDir.lerp(want, 1 - Math.exp(-(skier.mode === 'air' ? 0.6 : 3.5) * dt)).normalize();
-  const dist = (camFar ? 12 : 4.6) + sp * 0.035, height = (camFar ? 5 : 1.8) + sp * 0.015;
+  // high enough to see over the skier to what's coming; pulls back a little with speed
+  const dist = (camFar ? 12 : 4.9) + sp * 0.045, height = (camFar ? 5 : 2.15) + sp * 0.018;
   const target = skier.pos.clone().addScaledVector(camDir, -dist); target.y = skier.pos.y + height;
   const g = ground(target.x, target.z) + 1.3;
   if (target.y < g) target.y = g;
   camPos.lerp(target, 1 - Math.exp(-11 * dt));
   if (state === 'ready') camPos.copy(target);
-  const look = skier.pos.clone().addScaledVector(camDir, 3.5); look.y += 0.9;
+  // aim down the hill ahead of the skier; when falling in the air, aim toward where you'll land
+  const ahead = 6 + sp * 0.12;
+  const look = skier.pos.clone().addScaledVector(camDir, ahead);
+  look.y = Math.min(skier.pos.y + 0.7, ground(look.x, look.z) + 1.0);
+  if (skier.mode === 'air' && skier.vel.y < 0) look.y = Math.min(look.y, ground(look.x, look.z) + 0.4);
   camLook.lerp(look, 1 - Math.exp(-10 * dt));
   if (state === 'ready') camLook.copy(look);
-  camera.position.copy(camPos); camera.lookAt(camLook);
+  // bank a touch with the skier's lean
+  camRoll += (clamp(-skier.p.lean * 0.07, -0.06, 0.06) - camRoll) * (1 - Math.exp(-4 * dt));
+  camera.position.copy(camPos); camera.up.set(0, 1, 0); camera.lookAt(camLook); camera.rotateZ(camRoll);
   // landing jolt: the camera drops with the skier and shakes for a moment
   dip = Math.max(0, dip - dt * 2.2); shake *= Math.exp(-7 * dt);
   camera.position.y -= Math.sin(Math.min(1, dip) * Math.PI) * 0.35;
   if (shake > 0.01) { camera.position.x += (Math.random() - 0.5) * shake * 0.18; camera.position.y += (Math.random() - 0.5) * shake * 0.18; }
+  if (sim.cam || sim.orbit) camera.up.set(0, 1, 0);
   if (sim.cam) { camera.position.set(...sim.cam.c); camera.lookAt(...sim.cam.l); }   // test view: fixed camera
   if (sim.orbit) {   // test view: circle the skier at a fixed distance
     const a = sim.orbit, c = skier.pos;

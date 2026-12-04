@@ -362,9 +362,10 @@ function buildTerrain() {
 
 function buildKickers() {
   const group = new THREE.Group();
-  const snow = new THREE.MeshStandardMaterial({ color: 0xf7f9fd, roughness: 0.85, side: THREE.DoubleSide });
-  const wall = new THREE.MeshStandardMaterial({ color: 0xc9d5e6, roughness: 0.95, side: THREE.DoubleSide });   // cut snow walls read darker
-  const dye = { lip: new THREE.MeshStandardMaterial({ color: PAL.rust, roughness: 0.9 }), knuckle: new THREE.MeshStandardMaterial({ color: 0x2f5fa8, roughness: 0.9 }) };
+  const snow = new THREE.MeshStandardMaterial({ color: 0xeef3fa, roughness: 0.85, side: THREE.DoubleSide });
+  const wall = new THREE.MeshStandardMaterial({ color: 0xb3c3d9, roughness: 0.95, side: THREE.DoubleSide });   // cut snow walls read darker
+  const dye = { lip: new THREE.MeshStandardMaterial({ color: PAL.rust, roughness: 0.9 }), knuckle: new THREE.MeshStandardMaterial({ color: 0x2f5fa8, roughness: 0.9 }),
+    edge: new THREE.MeshStandardMaterial({ color: 0x4d79bd, roughness: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }) };
   for (const k of kickers) {
     const P = (u, v, top) => {
       const x = k.x + u * k.ux - v * k.uz, z = k.z + u * k.uz + v * k.ux;
@@ -394,6 +395,18 @@ function buildKickers() {
     const mesh = new THREE.Mesh(g, [snow, wall]);
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
+    // dye down both edges of the takeoff and table, following the shape, so the jump's outline reads from far up the run-in
+    for (const side of [-1, 1]) {
+      const v = side * (k.W / 2 - 0.25), E = [];
+      const ue = us.filter(u => u <= k.Lt + k.D + KNUCKLE);
+      ue.forEach((u, i) => {
+        for (const dv of [-0.18, 0.18]) { const q = P(u, v + dv, 1); E.push(q[0], q[1] + 0.025, q[2]); }
+      });
+      const ei = [];
+      for (let i = 0; i < ue.length - 1; i++) { const a = i * 2; ei.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.Float32BufferAttribute(E, 3)); eg.setIndex(ei); eg.computeVertexNormals();
+      const edgeMesh = new THREE.Mesh(eg, dye.edge); edgeMesh.receiveShadow = true; group.add(edgeMesh);
+    }
     // dye lines like real park crews paint: lip edge and knuckle, so you can read the jump from the run-in
     for (const [u, mat, slope] of [[k.Lt - 0.15, dye.lip, k.ta], [k.Lt + k.D, dye.knuckle, 0]]) {
       const line = new THREE.Mesh(new THREE.BoxGeometry(k.W, 0.03, 0.3), mat);
