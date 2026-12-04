@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug, LIFT_X, PARK_Z0, MOGULS } from './world.js';
 import { Skier } from './skier.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { buildProps } from './props.js';
 import { Crowd } from './npc.js';
 import { buildCourse, fmtTime, COURSE } from './course.js';
@@ -121,6 +122,13 @@ function readInput() {
   return inp;
 }
 let padY = false;
+// controller rumble: a short jolt scaled by how hard you hit (landings, crashes, rails)
+function rumble(strong, weak, ms) {
+  try {
+    const pad = [...navigator.getGamepads()].find(Boolean);
+    pad?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strong), weakMagnitude: Math.min(1, weak) });
+  } catch (e) {}
+}
 
 // ---------------------------------------------------------------- effects: tracks and spray
 const TRACK_MAX = 5000;
@@ -215,7 +223,7 @@ function trickName(e) {
   return parts.join(' · ') + (e.switch && !e.fromSwitch ? ', riding switch' : '');
 }
 // challenges: a small note slides up from the bottom when one is ticked
-let noteTimer = 0;
+let noteTimer = 0, raceHide = 0;
 function note(text) {
   const el = $('note'); el.textContent = text; el.classList.add('on');
   clearTimeout(noteTimer); noteTimer = setTimeout(() => el.classList.remove('on'), 3200);
@@ -287,6 +295,7 @@ import('../models/skier-model.js').then(({ default: b64 }) => {
   const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   new GLTFLoader().parse(bin.buffer, '', g => {
     crowd = new Crowd(scene, g.scene);
+    course.attachGhost(new Skier(cloneSkinned(g.scene)));
     skier = new Skier(g.scene);
     scene.add(skier.obj);
     respawn();
@@ -305,7 +314,7 @@ let camRoll = 0;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
 const sim = (window.__sim = { mult: 1, fixed: 0 });
-window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, sound, weather, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
+window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, sound, weather, course, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
 
 // automatic quality: if frames run slow, draw fewer pixels (then cheaper shadows); if there's headroom, go back up
 const MAX_PR = Math.min(devicePixelRatio, 2);
@@ -359,6 +368,7 @@ function tick(dt) {
       }
       shake = Math.max(shake, 0.25 + 0.75 * k); dip = 0.25 + 0.5 * k;
       sound.thump(0.3 + 0.7 * k);
+      rumble(0.15 + 0.7 * k, 0.3 + 0.5 * k, 90 + 160 * k);
       const isTrick = e.spin >= 180 || e.flips || e.grabs.length || e.grind;
       if (e.air >= 0.55 || isTrick) {
         const { pts, mult } = scoreTrick(e, performance.now() / 1000);
@@ -372,8 +382,8 @@ function tick(dt) {
         $('combo').textContent = chain ? `combo x${Math.min(3, 1 + 0.25 * chain).toFixed(2).replace(/0$/, '')}` : '';
       }
     }
-    if (e.type === 'grind') { sound.clack(e.feature === 'rail'); if (showTricks) toast(e.name, 'on the ' + e.feature + ' · balance with ← →', 900); }
-    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; sound.crash(); const hit = ['Tree', 'Lift tower', 'Rock', 'Banner post'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
+    if (e.type === 'grind') { sound.clack(e.feature === 'rail'); rumble(0.1, 0.5, 80); if (showTricks) toast(e.name, 'on the ' + e.feature + ' · balance with ← →', 900); }
+    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; sound.crash(); rumble(1, 0.8, 350); const hit = ['Tree', 'Lift tower', 'Rock', 'Banner post'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
     challenges.event(e, { chain, runScore });
   }
 
@@ -394,10 +404,10 @@ function tick(dt) {
   } else lastTrack = null;
   updateSpray(dt);
 
-  // gate course timing
+  // gate course timing (the HUD line hides a few seconds after the finish)
   if (dt > 0) {
     for (const e of course.update(dt, skier)) {
-      if (e.type === 'start') { $('race').classList.add('on'); sound.beep(); }
+      if (e.type === 'start') { clearTimeout(raceHide); $('race').classList.add('on'); sound.beep(); }
       if (e.type === 'knock') sound.clack(false);
       if (e.type === 'miss') toast('Missed gate ' + e.n, 'the run will not count for a best time', 1200);
       if (e.type === 'finish') {
@@ -407,11 +417,11 @@ function tick(dt) {
           e.clean ? (e.isBest && e.prev ? `beat ${fmtTime(e.prev)} by ${(-d).toFixed(2)} s` : e.isBest ? 'first clean run, now beat it' : vs.slice(3)) : `missed ${e.missed} gate${e.missed > 1 ? 's' : ''}, no best time`, 3200);
         if (e.clean) sound.ding('stomped');
         challenges.event(e, {});
-        setTimeout(() => $('race').classList.remove('on'), 3000);
+        raceHide = setTimeout(() => $('race').classList.remove('on'), 3000);
       }
     }
     const cs = course.state;
-    if (cs.racing) $('race').textContent = `${fmtTime(cs.t)}  ·  gate ${Math.min(cs.next + 1, 11)}/11${cs.missed ? `  ·  ${cs.missed} missed` : ''}`;
+    if (cs.racing) $('race').textContent = `${fmtTime(cs.t)}  ·  gate ${Math.min(cs.next + 1, 11)}/11${cs.missed ? `  ·  ${cs.missed} missed` : cs.split != null ? `  ·  ${cs.split < 0 ? '−' : '+'}${Math.abs(cs.split).toFixed(2)}` : ''}`;
     else if (!$('race').classList.contains('on')) $('race').textContent = '';
     if (riding) challenges.frame(skier, dt);
   }

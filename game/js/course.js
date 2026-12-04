@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { terrainHeight, runCenter, addObstacle } from './world.js';
 import { tint, painted, signTexture, FONT } from './props.js';
 
+const GHOST_V = 1;   // bump when the physics change enough that old ghosts would be misleading
 export const COURSE = { start: 1212, first: 1236, gap: 26, count: 11, width: 6.2, offset: 4.4 };
 COURSE.finish = COURSE.first + COURSE.gap * (COURSE.count - 1) + 24;
 
@@ -93,10 +94,43 @@ export function buildCourse(scene) {
   scene.add(group);
 
   // ------------------------------------------------ timing
-  const st = { racing: false, t: 0, next: 0, missed: 0, lastZ: null, lastX: 0, best: 0 };
+  const st = { racing: false, t: 0, next: 0, missed: 0, lastZ: null, lastX: 0, best: 0, splits: [], rec: [], recT: 0, split: null };
   try { st.best = +localStorage.getItem('fall-line-gs-best') || 0; } catch (e) {}
+  // the ghost: your best clean run, recorded 30 times a second and replayed through the normal animation
+  let ghostRun = null, ghost = null, gi = 0;
+  try { const g = JSON.parse(localStorage.getItem('fall-line-gs-ghost') || 'null'); if (g && g.v === GHOST_V) ghostRun = g; } catch (e) {}
+  const MODES = ['ground', 'air', 'crash', 'rail'];
+  function record(sk) {
+    const f = (sk.tucking ? 1 : 0) | (sk.braking ? 2 : 0) | (sk.switch ? 4 : 0) | (MODES.indexOf(sk.mode) << 3) | (sk.brakeSide < 0 ? 32 : 0);
+    const r = x => Math.round(x * 1000) / 1000;
+    st.rec.push([r(st.t), r(sk.pos.x), r(sk.pos.y), r(sk.pos.z), r(sk.yaw), r(sk.vel.x), r(sk.vel.y), r(sk.vel.z), r(sk.yawRate), f]);
+  }
+  function playGhost(dt) {
+    if (!ghost) return;
+    const on = st.racing && ghostRun && st.t <= ghostRun.rec[ghostRun.rec.length - 1][0];
+    ghost.obj.visible = !!on;
+    if (!on) return;
+    const R = ghostRun.rec;
+    while (gi < R.length - 2 && R[gi + 1][0] <= st.t) gi++;
+    const a = R[gi], b = R[gi + 1], k = Math.min(1, Math.max(0, (st.t - a[0]) / Math.max(1e-3, b[0] - a[0])));
+    const L = i => a[i] + (b[i] - a[i]) * k;
+    ghost.pos.set(L(1), L(2), L(3)); ghost.vel.set(L(5), L(6), L(7));
+    let dy = b[4] - a[4]; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); ghost.yaw = a[4] + dy * k; ghost.yawRate = L(8);
+    const f = a[9]; ghost.tucking = !!(f & 1); ghost.braking = !!(f & 2); ghost.switch = !!(f & 4); ghost.mode = MODES[(f >> 3) & 3]; ghost.brakeSide = f & 32 ? -1 : 1;
+    ghost.animate(Math.max(dt, 1 / 240), null);
+  }
+  function attachGhost(sk) {
+    ghost = sk; ghost.obj.visible = false;
+    ghost.obj.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = false;
+      const mk = m => new THREE.MeshStandardMaterial({ color: 0x2c6fd6, emissive: 0x1d4fa0, emissiveIntensity: 0.6, roughness: 0.5, transparent: true, opacity: 0.6, depthWrite: true });
+      o.material = Array.isArray(o.material) ? o.material.map(mk) : mk(o.material);
+    });
+    scene.add(ghost.obj);
+  }
 
-  function reset() { st.racing = false; st.lastZ = null; }
+  function reset() { st.racing = false; st.lastZ = null; if (ghost) ghost.obj.visible = false; }
 
   // call every frame; returns a list of events for the HUD and sound
   function update(dt, sk) {
@@ -111,7 +145,7 @@ export function buildCourse(scene) {
       // start wand
       if (st.lastZ < COURSE.start && z >= COURSE.start) {
         const xc = st.lastX + (x - st.lastX) * cross(COURSE.start) - runCenter(COURSE.start);
-        if (Math.abs(xc) < 6.2) { st.racing = true; st.t = (z - COURSE.start) / Math.max(1, sk.vel.z); st.next = 0; st.missed = 0; out.push({ type: 'start' }); }
+        if (Math.abs(xc) < 6.2) { st.racing = true; st.t = (z - COURSE.start) / Math.max(1, sk.vel.z); st.next = 0; st.missed = 0; st.splits = []; st.rec = []; st.recT = 0; st.split = null; gi = 0; out.push({ type: 'start' }); }
       }
       if (st.racing) {
         while (st.next < gates.length && z >= gates[st.next].z && st.lastZ < gates[st.next].z + 0.01) {
@@ -120,23 +154,33 @@ export function buildCourse(scene) {
           const ok = into > -0.25 && into < COURSE.width + 0.25;
           if (Math.abs(xc - gt.turn) < 0.55) { gt.knock = 1; out.push({ type: 'knock' }); }   // clearing the panel with your shins
           if (!ok) st.missed++;
-          out.push({ type: ok ? 'gate' : 'miss', n: st.next + 1, of: gates.length, t: st.t });
+          st.splits.push(st.t);
+          // split against your best run at this gate, like the green/red numbers on a race broadcast
+          const ref = ghostRun?.splits?.[st.next];
+          if (ref && !st.missed) st.split = st.t - ref; else if (st.missed) st.split = null;
+          out.push({ type: ok ? 'gate' : 'miss', n: st.next + 1, of: gates.length, t: st.t, split: st.split });
           st.next++;
         }
         if (st.lastZ < COURSE.finish && z >= COURSE.finish) {
           st.racing = false;
           const missed = st.missed + (gates.length - st.next);
           const prev = st.best, clean = missed === 0, isBest = clean && (!prev || st.t < prev);
-          if (isBest) { st.best = st.t; try { localStorage.setItem('fall-line-gs-best', st.t.toFixed(3)); } catch (e) {} }
+          if (isBest) {
+            st.best = st.t; record(sk);
+            ghostRun = { v: GHOST_V, t: st.t, splits: st.splits.slice(), rec: st.rec };
+            try { localStorage.setItem('fall-line-gs-best', st.t.toFixed(3)); localStorage.setItem('fall-line-gs-ghost', JSON.stringify(ghostRun)); } catch (e) {}
+          }
           out.push({ type: 'finish', t: st.t, missed, clean, isBest, prev });
         }
       }
     }
     if (st.racing && (z < COURSE.start - 5 || z > COURSE.finish + 5)) st.racing = false;
+    if (st.racing && (st.recT -= dt) <= 0) { st.recT += 1 / 30; record(sk); }
+    playGhost(dt);
     st.lastZ = z; st.lastX = x;
     return out;
   }
-  return { update, reset, state: st };
+  return { update, reset, attachGhost, state: st, get ghost() { return ghost; }, get hasGhost() { return !!ghostRun; } };
 }
 
 export const fmtTime = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
