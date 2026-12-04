@@ -190,13 +190,26 @@ function toast(text, sub = '', ms = 1600) {
 }
 function trickName(e) {
   const parts = [];
-  if (e.flips) parts.push((Math.abs(e.flips) > 1 ? 'Double ' : '') + (e.flips > 0 ? 'frontflip' : 'backflip'));
+  if (e.flips) parts.push(e.flips > 0 ? 'Frontflip' : 'Backflip');
   if (e.spin >= 180) parts.push(String(e.spin));
-  if (e.grabs.length) parts.push(e.grabs.join(' + ').toLowerCase() + ' grab');
-  if (!parts.length) return e.air > 1.1 ? 'Big air' : null;
-  let s = parts.join(' · ');
-  if (e.switch) s += ', landed switch';
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  if (e.grabs.length) parts.push(e.grabs.join(' to ') + ' grab');
+  if (!parts.length) return e.air > 1.0 ? 'Big air' : 'Straight air';
+  return parts.join(' · ');
+}
+// points: time in the air and distance, plus rotation and grabs held, scaled by how you landed
+let runScore = 0, chain = 0, lastLandAt = -99, best = 0;
+try { best = +localStorage.getItem('fall-line-best') || 0; } catch (e) {}
+function scoreTrick(e, now) {
+  let pts = e.air * 60 + e.dist * 4 + (e.spin / 180) * 150 + Math.abs(e.flips) * 350 + Math.min(1.2, e.grabTime) * 220;
+  if (e.where === 'sweet') pts += 80;
+  pts *= { stomped: 1.3, clean: 1, sketchy: 0.5 }[e.quality];
+  chain = e.quality !== 'sketchy' && now - lastLandAt < 9 ? chain + 1 : 0;   // keep landing tricks to build a combo
+  lastLandAt = now;
+  const mult = Math.min(3, 1 + 0.25 * chain);
+  pts = Math.round(pts * mult / 5) * 5;
+  runScore += pts;
+  if (pts > best) { best = pts; try { localStorage.setItem('fall-line-best', best); } catch (err) {} }
+  return { pts, mult };
 }
 
 // ---------------------------------------------------------------- game state
@@ -204,6 +217,8 @@ let skier = null, state = 'loading', camFar = false;
 const camDir = new THREE.Vector3(0, 0, 1), camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 
 function respawn() {
+  runScore = 0; chain = 0;
+  if ($('score')) { $('score').textContent = '0'; $('combo').textContent = ''; }
   const z = START_Z;
   skier.reset(runCenter(z), z);
   lastTrack = null;
@@ -246,7 +261,7 @@ const STEP = 1 / 120;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
 const sim = (window.__sim = { mult: 1, fixed: 0 });
-window.__game = { get skier() { return skier; }, camera, ...debug, tick: dt => tick(dt) };
+window.__game = { get skier() { return skier; }, camera, ...debug, ground, tick: dt => tick(dt) };
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -272,21 +287,26 @@ function tick(dt) {
   for (const e of skier.events.splice(0)) {
     if (e.type === 'land') {
       const [a, b, f, s] = skier.skiPoints();
-      const k = Math.min(1, e.impact / 10);
+      const k = Math.min(1, e.efh / 2);   // feedback scales with how hard the landing actually was
       // snow bursts out sideways from both skis
       for (const [p, side] of [[a, 1], [b, -1]]) {
         for (let i = 0; i < 3; i++) emit(p, new THREE.Vector3().copy(skier.vel).multiplyScalar(0.3).addScaledVector(s, side * (2 + 3 * k)).setY(1.5 + 2.5 * k), Math.round(8 + 18 * k), 1.6);
       }
       shake = Math.max(shake, 0.25 + 0.75 * k); dip = 0.25 + 0.5 * k;
       thump(0.3 + 0.7 * k);
-      const name = trickName(e);
-      const label = e.quality === 'clean' ? 'Stomped it' : e.quality === 'sketchy' ? 'Sketchy landing' : '';
-      if (e.air > 0.45 && (name || label) && showTricks) {
-        toast(name || label, [name ? label : '', `${e.air.toFixed(1)} s in the air`].filter(Boolean).join(' · '));
+      const isTrick = e.spin >= 180 || e.flips || e.grabs.length;
+      if (e.air >= 0.55 || isTrick) {
+        const { pts, mult } = scoreTrick(e, performance.now() / 1000);
+        const landed = { stomped: 'Stomped it', clean: 'Clean', sketchy: 'Sketchy' }[e.quality];
+        const where = e.where === 'cased' ? 'cased the table' : e.where === 'overshot' ? 'overshot the landing' : e.where === 'sweet' ? 'sweet spot' : '';
+        const detail = [`+${pts}${mult > 1 ? ` (combo x${mult.toFixed(2).replace(/0$/, '')})` : ''}`, landed + (where ? `, ${where}` : ''), `${e.air.toFixed(1)} s`, `${Math.round(e.dist)} m`].join(' · ');
+        if (showTricks) toast(trickName(e), detail, 2200);
+        if (e.quality === 'stomped' && e.air > 0.7) slowmo = 0.16;   // a beat of slow motion on a stomped landing
+        $('score').textContent = runScore.toLocaleString();
+        $('combo').textContent = chain ? `combo x${Math.min(3, 1 + 0.25 * chain).toFixed(2).replace(/0$/, '')}` : '';
       }
-      if (name && e.quality === 'clean') slowmo = 0.22;   // a beat of slow motion on a clean trick
     }
-    if (e.type === 'crash') { shake = 0.8; thump(0.8); toast(e.reason === 'Tree' ? 'Tree.' : 'Wipeout', 'Press any key to get up', 1300); }
+    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; thump(0.8); toast(e.reason === 'Tree' ? 'Tree.' : 'Wipeout', (e.reason === 'Tree' ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
   }
 
   // tracks + spray while on snow

@@ -30,6 +30,8 @@ function fbm(x, z, oct = 4) {
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 export const runCenter = z => 30 * Math.sin(z / 170) + 12 * Math.sin(z / 61 + 1.3);
 
+export const PARK_Z0 = 420, PARK_Z1 = 880;
+const parkMask = z => smooth(PARK_Z0 - 50, PARK_Z0, z) * (1 - smooth(PARK_Z1, PARK_Z1 + 50, z));
 // Fall-line profile: gentle start, steeper pitch in the middle, flat run-out at the bottom.
 const PROFILE = new Float32Array(Z1 - Z0 + 2);
 {
@@ -38,6 +40,7 @@ const PROFILE = new Float32Array(Z1 - Z0 + 2);
     const z = Z0 + k;
     let s = 0.07 + 0.21 * smooth(-10, 70, z) + 0.07 * smooth(380, 520, z) - 0.07 * smooth(860, 980, z);
     s += 0.035 * Math.sin(z / 47);
+    s += (0.30 - s) * parkMask(z);          // the park is one even 16.7 degree pitch, like the slopes jump research uses
     s -= 0.24 * smooth(1480, 1600, z);
     PROFILE[k] = h; h -= s;
   }
@@ -52,9 +55,10 @@ function rawHeight(x, z) {
   let h = profile(z);
   h += 0.0016 * dx * dx * (ad < RUN_HALF ? 1 : 0) + (ad >= RUN_HALF ? 0.0016 * RUN_HALF * RUN_HALF + 0.11 * (ad - RUN_HALF) + 0.0028 * (ad - RUN_HALF) ** 2 : 0);
   const wild = smooth(RUN_HALF - 6, RUN_HALF + 14, ad);
-  h += 1.3 * Math.sin(z / 24 + Math.sin(x / 40)) * (0.4 + 0.6 * wild);           // rollers
+  const groomed = 1 - parkMask(z) * (1 - wild);                                     // park lanes are smooth
+  h += 1.3 * Math.sin(z / 24 + Math.sin(x / 40)) * (0.4 + 0.6 * wild) * groomed;   // rollers
   h += (fbm(x / 22, z / 22) - 0.5) * 7 * wild;                                      // off-piste lumps
-  h += (fbm(x / 5, z / 5, 2) - 0.5) * (0.25 + 0.9 * wild);                          // surface texture
+  h += (fbm(x / 5, z / 5, 2) - 0.5) * (0.25 + 0.9 * wild) * (0.25 + 0.75 * groomed); // surface texture
   return h;
 }
 
@@ -72,41 +76,73 @@ function terrainHeight(x, z) {
   return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
 }
 
-// ---------- kickers (terrain park)
+// ---------- park jumps (tabletops)
+// Each jump is a takeoff ramp, a flat table, a rounded knuckle and a landing slope steeper than the hill.
+// Sizes were picked by simulating flights so that a wide band of approach speeds lands on the landing
+// with an "equivalent fall height" under about 1.2 m (riders' legs can absorb about 1.5 m).
+//   small : 24-43 km/h, 0.45-1.1 s of air     medium: 35-51 km/h, 0.65-1.3 s     large: 45-58 km/h, 0.8-1.4 s
 export const kickers = [];
-function addKicker(z, off, L, Wd, Hh) {
-  const cx = runCenter(z) + off, e = 2;
+const SIZES = {
+  S: { H: 2.0, alpha: 18, D: 3, land: 26, W: 7 },
+  M: { H: 2.6, alpha: 18, D: 6, land: 26, W: 8 },
+  L: { H: 2.8, alpha: 18, D: 10, land: 26, W: 9 },
+};
+const PARK_SLOPE = 0.30, KNUCKLE = 1.5;
+function addKicker(z, off, size) {
+  const S = SIZES[size], cx = runCenter(z) + off, e = 2;
   const dirx = (runCenter(z + e) - runCenter(z - e)) / (2 * e), len = Math.hypot(dirx, 1);
-  kickers.push({ x: cx, z, ux: dirx / len, uz: 1 / len, L, W: Wd, H: Hh });
+  const ta = Math.tan(S.alpha * D2R), r = Math.tan(S.land * D2R) - PARK_SLOPE;
+  const Lt = 2 * S.H / ta, Ll = S.H / r + KNUCKLE / 2;
+  kickers.push({ x: cx, z, ux: dirx / len, uz: 1 / len, size, ...S, ta, r, Lt, Ll, L: Lt + S.D + Ll });
 }
-addKicker(470, -9, 7, 6, 1.0);
-addKicker(470, 10, 9, 6, 1.6);
-addKicker(560, 0, 11, 7, 2.2);
-addKicker(650, -8, 9, 6, 1.6);
-addKicker(650, 11, 13, 8, 2.9);
-addKicker(760, 0, 12, 7, 2.5);
-addKicker(1120, -14, 8, 6, 1.4);   // side hit further down
+const D2R = Math.PI / 180;
+// three lanes: smalls on the left, mediums on the right, the large jump in the middle at the end
+addKicker(445, -12, 'S'); addKicker(445, 12, 'M');
+addKicker(560, -12, 'S'); addKicker(560, 12, 'M');
+addKicker(675, -12, 'S'); addKicker(675, 12, 'M');
+addKicker(790, 0, 'L');
 
 function kickerLocal(k, x, z) {
   const rx = x - k.x, rz = z - k.z;
-  return [rx * k.ux + rz * k.uz, -rx * k.uz + rz * k.ux];   // u along the run, v across
+  return [rx * k.ux + rz * k.uz, -rx * k.uz + rz * k.ux];   // u along the run (horizontal metres), v across
 }
-const kickerProfile = (k, u) => k.H * (u / k.L) ** 2;
+// height above the hill at distance u along the jump, and its slope d/du
+function jumpShape(k, u) {
+  if (u < 0) return [0, 0];
+  if (u < k.Lt) return [k.ta * u * u / (2 * k.Lt), k.ta * u / k.Lt];
+  if (u < k.Lt + k.D) return [k.H, 0];
+  const w = u - k.Lt - k.D;
+  if (w < KNUCKLE) return [k.H - k.r * w * w / (2 * KNUCKLE), -k.r * w / KNUCKLE];
+  const o = k.H - k.r * (w - KNUCKLE / 2);
+  return o > 0 ? [o, -k.r] : [0, 0];
+}
+export function jumpZone(k, u) {
+  if (u < k.Lt) return 'takeoff';
+  if (u < k.Lt + k.D) return 'table';
+  if (u < k.L) return 'landing';
+  return 'beyond';
+}
 
-// height of the snow and its slope; kickers use their exact ramp slope so the lip never reads as a wall
 function kickerAt(x, z) {
-  let best = null, bh = 0;
   for (const k of kickers) {
-    if (Math.abs(z - k.z) > 20) continue;
+    if (Math.abs(z - k.z) > k.L + 20) continue;
     const [u, v] = kickerLocal(k, x, z);
-    if (u >= 0 && u <= k.L && Math.abs(v) <= k.W / 2) { const h = kickerProfile(k, u); if (h > bh) { bh = h; best = [k, u]; } }
+    if (u >= 0 && u <= k.L && Math.abs(v) <= k.W / 2) return [k, u];
   }
-  return best;
+  return null;
 }
-export const onKicker = (x, z) => !!kickerAt(x, z);
+// which jump (if any) a point is on or just past, for landing feedback
+export function jumpInfo(x, z) {
+  for (const k of kickers) {
+    const [u, v] = kickerLocal(k, x, z);
+    if (Math.abs(v) <= k.W / 2 + 3 && u >= -2 && u <= k.L + 25) return { k, u, zone: jumpZone(k, u) };
+  }
+  return null;
+}
+export const onKicker = (x, z) => { const k = kickerAt(x, z); return !!k && k[1] <= k[0].Lt + 0.5; };
 export function ground(x, z) {
   const k = kickerAt(x, z);
-  return terrainHeight(x, z) + (k ? kickerProfile(k[0], k[1]) : 0);
+  return terrainHeight(x, z) + (k ? jumpShape(k[0], k[1])[0] : 0);
 }
 const _n = new THREE.Vector3();
 export function normal(x, z, out = _n) {
@@ -114,7 +150,7 @@ export function normal(x, z, out = _n) {
   let gx = (terrainHeight(x + e, z) - terrainHeight(x - e, z)) / (2 * e);
   let gz = (terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
   const k = kickerAt(x, z);
-  if (k) { const [kk, u] = k, d = 2 * kk.H * u / (kk.L * kk.L); gx += d * kk.ux; gz += d * kk.uz; }
+  if (k) { const d = jumpShape(k[0], k[1])[1]; gx += d * k[0].ux; gz += d * k[0].uz; }
   return out.set(-gx, 1, -gz).normalize();
 }
 export function downhillYaw(x, z) {
@@ -135,7 +171,7 @@ function placeTrees() {
     let p = smooth(RUN_HALF + 2, RUN_HALF + 22, ad) * (0.35 + 0.65 * glade);
     if (ad < RUN_HALF && glade > 0.72 && (z < 420 || z > 820)) p = 0.08;  // a few lone trees on the run edge
     if (rnd() > p) continue;
-    if (kickers.some(k => Math.hypot(k.x - x, k.z - z) < 25)) continue;
+    if (z > PARK_Z0 - 30 && z < PARK_Z1 + 30 && ad < RUN_HALF + 4) continue;
     const s = 0.65 + rnd() * 0.9;
     trees.push({ x, z, s, r: 0.55 * s, rot: rnd() * 6.28, lean: (rnd() - 0.5) * 0.08 });
   }
@@ -201,39 +237,46 @@ function buildTerrain() {
 
 function buildKickers() {
   const group = new THREE.Group();
-  const snow = new THREE.MeshStandardMaterial({ color: 0xf4f6fb, roughness: 0.85, side: THREE.DoubleSide });
-  const lipMat = new THREE.MeshStandardMaterial({ color: PAL.rust, roughness: 0.8 });
+  const snow = new THREE.MeshStandardMaterial({ color: 0xf7f9fd, roughness: 0.85, side: THREE.DoubleSide });
+  const wall = new THREE.MeshStandardMaterial({ color: 0xc9d5e6, roughness: 0.95, side: THREE.DoubleSide });   // cut snow walls read darker
+  const dye = { lip: new THREE.MeshStandardMaterial({ color: PAL.rust, roughness: 0.9 }), knuckle: new THREE.MeshStandardMaterial({ color: 0x2f5fa8, roughness: 0.9 }) };
   for (const k of kickers) {
-    const NU = 18, pts = [], idx = [];
     const P = (u, v, top) => {
       const x = k.x + u * k.ux - v * k.uz, z = k.z + u * k.uz + v * k.ux;
-      return [x, terrainHeight(x, z) + (top ? kickerProfile(k, u) : -0.6), z];
+      return [x, terrainHeight(x, z) + (top ? jumpShape(k, u)[0] : -0.6), z];
     };
-    const ring = [];
-    for (let s = 0; s <= NU; s++) {
-      const u = (s / NU) * k.L, b = pts.length / 3;
-      ring.push(b);
-      for (const [v, top] of [[-k.W / 2, 0], [-k.W / 2, 1], [k.W / 2, 1], [k.W / 2, 0]]) pts.push(...P(u, v, top));
-    }
-    for (let s = 0; s < NU; s++) {
-      const a = ring[s], b = ring[s + 1];
-      for (let e = 0; e < 3; e++) idx.push(a + e, b + e, a + e + 1, a + e + 1, b + e, b + e + 1);
-    }
-    const last = ring[NU];
-    idx.push(last, last + 1, last + 2, last, last + 2, last + 3);   // vertical lip wall
+    // sample densely on the curved parts
+    const us = [];
+    for (let u = 0; u < k.Lt; u += 0.5) us.push(u);
+    us.push(k.Lt, k.Lt + k.D / 2);
+    for (let w = 0; w <= KNUCKLE; w += 0.25) us.push(k.Lt + k.D + w);
+    for (let u = k.Lt + k.D + KNUCKLE + 1; u < k.L; u += 1) us.push(u);
+    us.push(k.L);
+    const pts = [], top = [], sides = [];
+    us.forEach((u, s) => {
+      for (const [v, up] of [[-k.W / 2, 0], [-k.W / 2, 1], [k.W / 2, 1], [k.W / 2, 0]]) pts.push(...P(u, v, up));
+      if (s) {
+        const a = (s - 1) * 4, b = s * 4;
+        for (let e = 0; e < 3; e++) (e === 1 ? top : sides).push(a + e, b + e, a + e + 1, a + e + 1, b + e, b + e + 1);
+      }
+    });
+    const n = us.length - 1, end = [n * 4, n * 4 + 1, n * 4 + 2, n * 4, n * 4 + 2, n * 4 + 3];
     const g0 = new THREE.BufferGeometry();
     g0.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    g0.setIndex(idx);
+    g0.setIndex([...top, ...sides, ...end]);
+    g0.addGroup(0, top.length, 0); g0.addGroup(top.length, sides.length + end.length, 1);
     const g = g0.toNonIndexed(); g.computeVertexNormals();
-    const mesh = new THREE.Mesh(g, snow);
+    const mesh = new THREE.Mesh(g, [snow, wall]);
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
-    // painted lip line, like real park crews use so riders can read the takeoff
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(k.W, 0.04, 0.35), lipMat);
-    const [lx, ly, lz] = P(k.L - 0.2, 0, 1);
-    lip.position.set(lx, ly + 0.01, lz);
-    lip.rotation.set(-Math.atan(2 * k.H / k.L), Math.atan2(k.ux, k.uz), 0, 'YXZ');
-    group.add(lip);
+    // dye lines like real park crews paint: lip edge and knuckle, so you can read the jump from the run-in
+    for (const [u, mat, slope] of [[k.Lt - 0.15, dye.lip, k.ta], [k.Lt + k.D, dye.knuckle, 0]]) {
+      const line = new THREE.Mesh(new THREE.BoxGeometry(k.W, 0.03, 0.3), mat);
+      const [lx, ly, lz] = P(u, 0, 1);
+      line.position.set(lx, ly + 0.01, lz);
+      line.rotation.set(-Math.atan(slope - PARK_SLOPE), Math.atan2(k.ux, k.uz), 0, 'YXZ');
+      group.add(line);
+    }
   }
   return group;
 }

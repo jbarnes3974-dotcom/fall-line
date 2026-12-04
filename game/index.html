@@ -20,7 +20,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#d3e2f0;font:16px/1.5 
 
 #intro,#pause{position:fixed;inset:0;display:flex;align-items:center;padding:max(4vw,16px);background:linear-gradient(90deg,rgba(31,44,69,.55),rgba(31,44,69,0) 70%)}
 #intro[hidden],#pause[hidden]{display:none}
-.card{width:min(430px,100%);background:var(--cream);border-radius:6px;box-shadow:0 18px 50px rgba(15,22,38,.35);overflow:hidden}
+.card{width:min(430px,100%);max-height:calc(100vh - 32px);overflow:auto;background:var(--cream);border-radius:6px;box-shadow:0 18px 50px rgba(15,22,38,.35);overflow:hidden}
 .card header{background:var(--navy);color:var(--cream);padding:22px 26px 18px;position:relative}
 .card header::after{content:"";position:absolute;left:0;right:0;bottom:-10px;height:10px;background:linear-gradient(var(--mustard) 0 50%,var(--rust) 50%)}
 .card h1{margin:0;font-size:clamp(44px,9vw,64px);letter-spacing:.5px}
@@ -41,20 +41,25 @@ button:disabled{background:#8b8f99;cursor:progress}
 #hud .unit{font:600 15px Barlow,sans-serif;opacity:.9;margin-left:4px}
 .run{width:180px;height:5px;background:rgba(255,255,255,.35);border-radius:3px;margin-top:8px;overflow:hidden}#bar{height:100%;background:var(--mustard)}
 #hud .alt{font-size:13px;margin-top:4px;opacity:.9}
+#tally{position:fixed;right:max(2.5vw,14px);top:max(2.5vw,14px);color:#fff;text-align:right;text-shadow:0 1px 8px rgba(15,22,38,.45);pointer-events:none;display:flex;flex-direction:column;align-items:flex-end}
+#tally .lbl{font-size:13px;opacity:.9}#tally .big{font-size:40px}#combo{font:600 15px Barlow,sans-serif;color:var(--mustard);min-height:1.2em}
 #hint{position:fixed;right:max(2.5vw,14px);bottom:max(2.5vw,14px);color:#fff;font-size:13px;text-shadow:0 1px 6px rgba(15,22,38,.5);text-align:right;pointer-events:none}
 #callout{position:fixed;left:50%;top:13vh;transform:translate(-50%,-8px);text-align:center;opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;color:#fff;text-shadow:0 2px 14px rgba(15,22,38,.45);width:min(92vw,900px)}
 #callout.on{opacity:1;transform:translate(-50%,0)}
 #callout.pop b{animation:pop .35s cubic-bezier(.2,1.6,.4,1)}@keyframes pop{0%{transform:scale(.7)}100%{transform:scale(1)}}
 #callout b{display:block;font:900 clamp(34px,6vw,58px)/1 "Big Shoulders Display",Impact,sans-serif;text-wrap:balance}
-#callout small{font-size:16px}
+#callout small{display:inline-block;margin-top:8px;font-size:16px;font-weight:600;padding:4px 12px;border-radius:4px;background:rgba(31,44,69,.72);text-shadow:none}#callout small:empty{display:none}
 #fade{position:fixed;inset:0;background:#f4f7fb;opacity:0;transition:opacity .8s;pointer-events:none}#fade.on{opacity:1}
-@media(max-width:600px){#intro,#pause{align-items:flex-end;background:linear-gradient(0deg,rgba(31,44,69,.6),rgba(31,44,69,0))}#hint{display:none}#hud .big{font-size:48px}}
+@media(max-width:600px){#intro,#pause{align-items:flex-end;background:linear-gradient(0deg,rgba(31,44,69,.6),rgba(31,44,69,0))}#tally{position:fixed;right:max(2.5vw,14px);top:max(2.5vw,14px);color:#fff;text-align:right;text-shadow:0 1px 8px rgba(15,22,38,.45);pointer-events:none;display:flex;flex-direction:column;align-items:flex-end}
+#tally .lbl{font-size:13px;opacity:.9}#tally .big{font-size:40px}#combo{font:600 15px Barlow,sans-serif;color:var(--mustard);min-height:1.2em}
+#hint{display:none}#hud .big{font-size:48px}}
 @media(prefers-reduced-motion:reduce){#callout,#fade{transition:none}#callout.pop b{animation:none}}
 </style>
 </head>
 <body>
 <div id="view"></div>
 
+<div id="tally"><span class="lbl">Run score</span><span class="big" id="score">0</span><span id="combo"></span></div>
 <div id="hud"><span class="big" id="speed">0</span><span class="unit">km/h</span>
   <div class="run"><div id="bar"></div></div><div class="alt"><span id="alt">0</span> m above the base</div></div>
 <div id="hint">R back to top · C camera · T trick names · M sound · Esc pause</div>
@@ -70,13 +75,13 @@ button:disabled{background:#8b8f99;cursor:progress}
         <dt><kbd>W</kbd> or <kbd>↑</kbd></dt><dd>Tuck for speed (skate when slow)</dd>
         <dt><kbd>S</kbd> or <kbd>↓</kbd></dt><dd>Hockey stop and slow down</dd>
         <dt><kbd>Space</kbd></dt><dd>Hold to load, let go to pop</dd>
-        <dt>Spins</dt><dd>Hold left or right as you leave the jump</dd>
+        <dt>Spins</dt><dd>Hold left or right up the takeoff to wind up, and you spin that way off the lip</dd>
         <dt>Flips</dt><dd>Hold <kbd>Space</kbd> up a kicker, then hold up or down as you pop off the lip</dd>
         <dt>In the air</dt><dd><kbd>Shift</kbd> grab (rotate faster), hold the other way to slow down</dd>
       </dl>
       <div class="load"><div id="loadbar"></div></div>
       <button id="go" disabled>Loading the skier…</button>
-      <p class="sub">The terrain park is about a third of the way down. A controller works too.</p>
+      <p class="sub">The park is about a quarter of the way down: small jumps on the left, medium on the right, one large in the middle. Speed matters: too slow and you land on the table, too fast and you fly past the landing. A controller works too.</p>
     </div>
   </div>
 </div>

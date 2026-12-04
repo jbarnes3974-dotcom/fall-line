@@ -4,11 +4,17 @@
 // Bone rotations below are written in that space, so "+X rotation leans forward",
 // "-X on a thigh lifts the knee", whatever the bone axes in the file happen to be.
 import * as THREE from 'three';
-import { ground, normal, treeHit, downhillYaw, onKicker } from './world.js';
+import { ground, normal, treeHit, downhillYaw, onKicker, jumpInfo } from './world.js';
 
 const G = 9.81, D2R = Math.PI / 180;
-// about one spin a second and a flip in about 1.6 s: roughly what real park skiers manage
-const SPIN_RATE = 6.0, FLIP_RATE = 3.4;
+// Rotation speeds. Elite freestyle riders average about 465 deg/s; these sit below that for a good
+// recreational skier: ~345 deg/s spinning (~430 tucked in a grab), a flip in ~1.35 s (~1.1 s tucked).
+const SPIN_RATE = 6.0, FLIP_RATE = 4.6;
+// Hops: a skier in boots springs about 0.3 m off flat snow (2.5 m/s); popping a lip adds at most 1 m/s.
+const HOP_MIN = 1.5, HOP_MAX = 2.5, LIP_POP_MIN = 0.3, LIP_POP_MAX = 1.0;
+// Landings are judged by equivalent fall height (EFH): the drop onto flat ground that hits as hard.
+// Legs absorb about 1.5 m; park jumps are designed for ~0.5 m.
+const EFH_STOMP = 0.9, EFH_OK = 1.6, EFH_CRASH = 3.2;
 const V = () => new THREE.Vector3();
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
@@ -65,7 +71,7 @@ export class Skier {
     this.spin = 0; this.spinVel = 0; this.flip = 0; this.flipVel = 0; this.airTime = 0;
     this.grabType = null; this.grabbed = new Set(); this.brakeSide = 1;
     this.crashT = 0; this.tumble = V(); this.tumbleQ = new THREE.Quaternion();
-    this.lastSteerSign = 0; this.dist = 0; this.slip = 0; this.yawRate = 0;
+    this.lastSteerSign = 0; this.dist = 0; this.slip = 0; this.yawRate = 0; this.windup = 0; this.popped = false;
     this.up.set(0, 1, 0);
   }
 
@@ -95,6 +101,10 @@ export class Skier {
     let rate = 1.75 - 0.035 * Math.min(speed, 26);
     if (this.tucking) rate *= 0.55;
     if (this.braking) rate *= 0.7;
+    // on a takeoff ramp the skis track straight; left/right winds up the upper body for a spin instead
+    this.onRamp = onKicker(this.pos.x, this.pos.z);
+    this.windup = damp(this.windup || 0, this.onRamp ? inp.steer : 0, 8, dt);
+    if (this.onRamp) rate *= 0.02;
     this.yawRate = this.steer * rate;
     this.yaw += this.yawRate * dt;
     const sgn = Math.sign(Math.round(inp.steer));
@@ -129,7 +139,7 @@ export class Skier {
     if (inp.jump) { this.charge = Math.min(1, this.charge + dt * 2.6); this.jumpHeld = true; }
     else if (this.jumpHeld) {
       this.jumpHeld = false;
-      this.vel.addScaledVector(n, 2.2 + 2.8 * this.charge);
+      this.vel.addScaledVector(n, HOP_MIN + (HOP_MAX - HOP_MIN) * this.charge);
       this.charge = 0;
       this.takeoff(inp, true); this.pos.addScaledVector(n, 0.05);
       return;
@@ -137,9 +147,12 @@ export class Skier {
 
     this.pos.addScaledVector(this.vel, dt);
     const h = ground(this.pos.x, this.pos.z);
-    if (this.pos.y - h > 0.14) {   // rolled off a lip; still loading the jump means you pop off it
+    // Snow can push but not pull: if the surface falls away faster than you're moving toward it, you're airborne.
+    const nAhead = normal(this.pos.x, this.pos.z, V());
+    const leaving = this.pos.y > h && this.vel.dot(nAhead) > 0.8;
+    if (this.pos.y - h > 0.14 || leaving) {   // off a lip; still loading the jump means you pop off it
       const popped = this.jumpHeld;
-      if (popped) { this.vel.addScaledVector(n, 1.2 + 2.0 * this.charge); this.jumpHeld = false; this.charge = 0; }
+      if (popped) { this.vel.addScaledVector(n, LIP_POP_MIN + (LIP_POP_MAX - LIP_POP_MIN) * this.charge); this.jumpHeld = false; this.charge = 0; }
       this.takeoff(inp, popped); return;
     }
     this.pos.y = h;
@@ -158,10 +171,13 @@ export class Skier {
     this.spin = 0; this.flip = 0;
     const back = V().copy(this.pos).addScaledVector(this.vel, -0.08);
     this.kickerAir = onKicker(back.x, back.z) || onKicker(this.pos.x, this.pos.z);
-    this.spinBase = (inp?.steer || 0) * SPIN_RATE;
+    const wound = Math.abs(this.windup || 0) > 0.3 ? Math.sign(this.windup) : 0;
+    this.spinBase = (inp?.steer || wound) * SPIN_RATE;
+    this.popped = popped;
     this.flipBase = this.kickerAir && popped ? (inp?.up ? 1 : inp?.brake ? -1 : 0) * FLIP_RATE : 0;   // flips need a pop off a kicker
     this.spinVel = this.spinBase * 0.6; this.flipVel = this.flipBase * 0.6;
-    this.grabbed.clear(); this.grabType = null; this.maxGrab = 0;
+    this.grabbed.clear(); this.grabType = null; this.grabTime = {};
+    this.takeoffPos = this.pos.clone();
     this.events.push({ type: 'takeoff' });
   }
 
@@ -169,6 +185,11 @@ export class Skier {
     this.airTime += dt;
     this.vel.y -= G * dt;
     this.vel.multiplyScalar(1 - 0.0015 * this.vel.length() * dt);
+    // a short grace window: rotation started just after the lip still counts as set up on the takeoff
+    if (this.airTime < 0.15) {
+      if (!this.spinBase && inp.steer) this.spinBase = inp.steer * SPIN_RATE;
+      if (!this.flipBase && this.kickerAir && this.popped && (inp.up || inp.brake)) this.flipBase = (inp.up ? 1 : -1) * FLIP_RATE;
+    }
     // committed rotation; tucking into a grab speeds it up, opening up slows it down
     const tucked = inp.grab ? 1.25 : 1;
     const sOpen = this.spinBase && inp.steer && Math.sign(inp.steer) !== Math.sign(this.spinBase) ? 0.45 : 1;
@@ -181,7 +202,8 @@ export class Skier {
     this.spin += this.spinVel * dt; this.flip += this.flipVel * dt;
     if (inp.grab) {
       if (!this.grabType) this.grabType = inp.steer > 0 ? 'Safety' : inp.steer < 0 ? 'Tail' : inp.up ? 'Japan' : 'Mute';
-      this.grabbed.add(this.grabType);
+      this.grabTime[this.grabType] = (this.grabTime[this.grabType] || 0) + dt;
+      if (this.grabTime[this.grabType] > 0.25) this.grabbed.add(this.grabType);   // a tap isn't a grab
     } else this.grabType = null;
 
     this.pos.addScaledVector(this.vel, dt);
@@ -192,14 +214,20 @@ export class Skier {
 
   land() {
     const n = normal(this.pos.x, this.pos.z, V());
-    const impact = -this.vel.dot(n);
+    const impact = Math.max(0, -this.vel.dot(n));
+    const efh = impact * impact / (2 * G);
     const halfTurns = Math.round(this.spin / Math.PI), spinErr = Math.abs(this.spin - halfTurns * Math.PI);
     const flips = Math.round(this.flip / (2 * Math.PI)), flipErr = Math.abs(this.flip - flips * 2 * Math.PI);
-    const tooBig = impact > 16;
-    this.lastLanding = { spin: this.spin, flip: this.flip, impact, air: this.airTime };
     const err = Math.max(spinErr, flipErr * 1.2);
-    if (flipErr > 0.9 || spinErr > 1.05 || tooBig || (this.grabType && this.airTime > 0.35 && impact > 4)) {
-      this.crash(tooBig ? 'Too much air' : this.grabType ? 'Still grabbing' : 'Bad landing'); return;
+    const dist = Math.hypot(this.pos.x - this.takeoffPos.x, this.pos.z - this.takeoffPos.z);
+    const j = jumpInfo(this.pos.x, this.pos.z);
+    const where = j ? (j.zone === 'table' ? 'cased' : j.zone === 'beyond' && j.u > j.k.L + 1 ? 'overshot' : j.zone === 'landing' ? 'sweet' : null) : null;
+    this.lastLanding = { spin: this.spin, flip: this.flip, impact, efh, air: this.airTime, dist, where };
+    const stillGrabbing = this.grabType && this.airTime > 0.35;
+    if (flipErr > 0.9 || spinErr > 1.05 || efh > EFH_CRASH || (stillGrabbing && efh > EFH_STOMP)) {
+      this.crash(efh > EFH_CRASH ? (where === 'overshot' ? 'Overshot the landing' : where === 'cased' ? 'Cased the table' : 'Landed too hard')
+        : stillGrabbing ? 'Still grabbing'
+        : (flipErr * 1.2 >= spinErr ? Math.abs(this.flip) < Math.abs(flips * 2 * Math.PI) : Math.abs(this.spin) < Math.abs(halfTurns * Math.PI)) ? 'Under-rotated' : 'Over-rotated'); return;
     }
     this.mode = 'ground';
     // face where you landed, then revert to the direction of travel if you landed backwards
@@ -207,20 +235,18 @@ export class Skier {
     const travel = Math.atan2(this.vel.x, this.vel.z);
     this.yaw = this.vel.length() > 2 ? travel : faced;
     this.visYawOff = wrapPi(faced - this.yaw);
-    // clean landings keep (and add a little) speed; sketchy ones scrub it
-    const quality = err < 0.3 && impact < 12 ? 'clean' : err > 0.65 || impact > 12 ? 'sketchy' : 'ok';
+    const cased = where === 'cased';   // landing on the flat table jars you even when it isn't a big drop
+    const quality = err < 0.3 && efh < EFH_STOMP && !stillGrabbing && !cased ? 'stomped' : err > 0.65 || efh > EFH_OK || stillGrabbing || cased ? 'sketchy' : 'clean';
+    // the impact is absorbed by the legs: the part of the speed into the snow is lost, plus a bit more if sketchy
     this.vel.addScaledVector(n, -this.vel.dot(n));
     const sp = this.vel.length();
-    if (sp > 0.5) {
-      const keep = quality === 'clean' ? 1 : quality === 'ok' ? 1 - Math.min(0.12, impact * 0.008) : 0.72;
-      const boost = quality === 'clean' && this.airTime > 0.6 ? 1.5 : 0;
-      this.vel.multiplyScalar((sp * keep + boost) / sp);
-    }
-    this.p.compV = Math.min(7, 1.5 + impact * 0.55);    // knees absorb the hit, then spring back
+    if (sp > 0.5) this.vel.multiplyScalar((quality === 'sketchy' ? 0.8 : quality === 'clean' ? 0.97 : 1) );
+    this.p.compV = Math.min(7, 1.2 + impact * 0.6);    // knees absorb the hit, then spring back
     if (quality === 'sketchy') this.p.wobble = 1;
     this.events.push({
       type: 'land', air: this.airTime, spin: Math.abs(halfTurns) * 180, flips, grabs: [...this.grabbed],
-      switch: Math.abs(halfTurns) % 2 === 1, impact, quality,
+      grabTime: Object.values(this.grabTime).reduce((a, b) => a + b, 0),
+      switch: Math.abs(halfTurns) % 2 === 1, impact, efh, quality, dist, where,
     });
   }
 
@@ -290,7 +316,10 @@ export class Skier {
     p.brakeYaw = damp(p.brakeYaw, p.brake * 1.3 * this.brakeSide, 9, dt);
 
     // ground tilt and forward pitch of the slope under the skis
-    const n = ground ? normal(this.pos.x, this.pos.z, V()) : V().set(0, 1, 0);
+    let n;
+    if (ground) n = normal(this.pos.x, this.pos.z, V());
+    else if (air && this.vel.y < 0) n = normal(this.pos.x + this.vel.x * 0.25, this.pos.z + this.vel.z * 0.25, V());  // spotting the landing
+    else n = V().set(0, 1, 0);
     this.up.lerp(n, 1 - Math.exp(-(ground ? 14 : 3) * dt)).normalize();
     const f = this.forward;
     const pitchT = ground ? Math.asin(clamp(-(f.dot(n) === 0 ? 0 : V().copy(f).addScaledVector(n, -f.dot(n)).normalize().y), -1, 1)) : 0;
@@ -336,8 +365,9 @@ export class Skier {
       R.set('foot_' + s, -shinG, 0, 0);
     }
     const lean = (30 + 16 * c + 16 * p.tuck - 14 * p.grab) * D2R;
-    R.set('spine', lean * 0.55, -p.brakeYaw * 0.3, counter * 0.4);
-    R.set('chest', lean * 0.45, -p.brakeYaw * 0.25, counter * 0.2);
+    const wind = (this.mode === 'ground' ? this.windup || 0 : 0) * 0.45;
+    R.set('spine', lean * 0.55, -p.brakeYaw * 0.3 + wind * 0.5, counter * 0.4);
+    R.set('chest', lean * 0.45, -p.brakeYaw * 0.25 + wind * 0.5, counter * 0.2);
     R.set('neck', -lean * 0.45, 0, 0);
     R.set('head', -lean * 0.5, p.brakeYaw * 0.2, -counter * 0.3);
 
