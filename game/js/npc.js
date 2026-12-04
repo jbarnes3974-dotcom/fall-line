@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { Skier } from './skier.js';
-import { runCenter, RUN_HALF, START_Z, END_Z, PARK_Z0, PARK_Z1, kickers, ground } from './world.js';
+import { runCenter, RUN_HALF, START_Z, END_Z, PARK_Z0, PARK_Z1, kickers, ground, treeHit } from './world.js';
 
 const OUTFITS = [
   { Jacket: 0x2f6fb5, StripeRust: 0xefe4cc, StripeCream: 0x1f2c45, Pants: 0x1b1b1f, Helmet: 0x1b1b1f, Lens: 0x6fb7e0 },
@@ -51,6 +51,7 @@ export class Crowd {
     npc.s.reset(runCenter(z) + off, z);
     npc.s.vel.copy(npc.s.forward).multiplyScalar(npc.style.speed * 0.6);
     npc.s.obj.visible = true;
+    npc.useJibs = npc.kind === 'park' && Math.random() < 0.45;   // some laps through the rails instead of the jumps
   }
 
   // the brain: returns the same input object the keyboard produces
@@ -64,18 +65,23 @@ export class Crowd {
       return inp;
     }
     if (s.mode === 'crash') return inp;
+    if (s.mode === 'rail') { inp.steer = Math.max(-1, Math.min(1, -(s.bal * 2.4 + s.balV * 0.7) + (Math.random() - 0.5) * 0.6)); return inp; }
 
     // where to aim: a rhythm of turns around a lane down the run
     const z = s.pos.z, look = 9 + sp * 0.6;
     const inPark = z > PARK_Z0 - 60 && z < PARK_Z1 + 20;
     let lane = npc.side * 12;
-    if (npc.kind === 'park' && inPark) {
+    if (npc.useJibs && inPark) {
+      lane = z < 735 ? 0 : npc.side * 21;   // down the middle over the box, rail, box; then around the big jump
+      npc.target = null;
+    } else if (npc.kind === 'park' && inPark) {
       // line up with the next jump on this skier's side, straight run-in, no turns
       const k = kickers.find(k => k.z > z + 4 && (npc.side < 0 ? k.x - runCenter(k.z) <= 0 : k.x - runCenter(k.z) >= 0));
       lane = k ? k.x - runCenter(k.z) : lane;
       npc.target = k;
     } else if (inPark) lane = npc.side * (RUN_HALF - 9);   // everyone else skis the sides of the park
     const straight = npc.kind === 'park' && inPark;
+    if (npc.useJibs && inPark && z < 735 && sp > 8.5) inp.brake = true;
     const amp = straight ? 0 : inPark ? 3 : st.amp * (sp > st.speed ? 1.25 : 1);
     const zt = z + look;
     const tx = runCenter(zt) + lane + amp * Math.sin((zt / st.period) * Math.PI + npc.phase);
@@ -83,6 +89,11 @@ export class Crowd {
     const travel = Math.atan2(s.vel.x, s.vel.z) || s.yaw;
     const want = Math.atan2(tx - s.pos.x, zt - z);
     let err = Math.atan2(Math.sin(want - travel), Math.cos(want - travel));
+    // look ahead for trees (and rocks, lift towers) and swerve away from them
+    for (const t of [0.6, 1.2, 2.0]) {
+      const ax = s.pos.x + s.vel.x * t, az = s.pos.z + s.vel.z * t, hit = treeHit(ax, az, 1.6);
+      if (hit) { const side = (hit.x - ax) * Math.cos(travel) - (hit.z - az) * Math.sin(travel); err += (side > 0 ? -1 : 1) * 0.9 / t; break; }
+    }
     inp.steer = Math.max(-1, Math.min(1, err * 2.2));
     // speed: brake when too fast, push when stopped
     if (sp > st.speed * 1.08) inp.brake = true;

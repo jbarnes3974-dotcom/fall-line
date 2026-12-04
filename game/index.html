@@ -49,6 +49,9 @@ button:disabled{background:#8b8f99;cursor:progress}
 #callout.pop b{animation:pop .35s cubic-bezier(.2,1.6,.4,1)}@keyframes pop{0%{transform:scale(.7)}100%{transform:scale(1)}}
 #callout b{display:block;font:900 clamp(34px,6vw,58px)/1 "Big Shoulders Display",Impact,sans-serif;text-wrap:balance}
 #callout small{display:inline-block;margin-top:8px;font-size:16px;font-weight:600;padding:4px 12px;border-radius:4px;background:rgba(31,44,69,.72);text-shadow:none}#callout small:empty{display:none}
+#balance{position:fixed;left:50%;bottom:16vh;width:220px;height:10px;margin-left:-110px;border-radius:5px;background:rgba(31,44,69,.55);opacity:0;transition:opacity .15s;pointer-events:none}
+#balance.on{opacity:1}#balance::before{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:rgba(255,255,255,.6)}
+#balance i{position:absolute;top:-3px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--mustard);box-shadow:0 0 0 2px var(--cream);left:50%}
 #fade{position:fixed;inset:0;background:#f4f7fb;opacity:0;transition:opacity .8s;pointer-events:none}#fade.on{opacity:1}
 @media(max-width:600px){#intro,#pause{align-items:flex-end;background:linear-gradient(0deg,rgba(31,44,69,.6),rgba(31,44,69,0))}#tally{position:fixed;right:max(2.5vw,14px);top:max(2.5vw,14px);color:#fff;text-align:right;text-shadow:0 1px 8px rgba(15,22,38,.45);pointer-events:none;display:flex;flex-direction:column;align-items:flex-end}
 #tally .lbl{font-size:13px;opacity:.9}#tally .big{font-size:40px}#combo{font:600 15px Barlow,sans-serif;color:var(--mustard);min-height:1.2em}
@@ -64,6 +67,7 @@ button:disabled{background:#8b8f99;cursor:progress}
   <div class="run"><div id="bar"></div></div><div class="alt"><span id="alt">0</span> m above the base</div></div>
 <div id="hint">R back to top · C camera · T trick names · M sound · Esc pause</div>
 <div id="callout"><b></b><small></small></div>
+<div id="balance"><i></i></div>
 <div id="fade"></div>
 
 <div id="intro">
@@ -78,6 +82,7 @@ button:disabled{background:#8b8f99;cursor:progress}
         <dt>Spins</dt><dd>In the air, hold left or right to spin. Let go and you line up for the landing</dd>
         <dt>Flips</dt><dd>Off a jump, press up (front) or down (back) in the air</dd>
         <dt><kbd>Shift</kbd></dt><dd>Grab in the air (you rotate a bit faster)</dd>
+        <dt>Rails</dt><dd>Ride up the snow ramp onto the box or rail in the middle of the park. Tap the other way from the side you're tipping to stay on. Hop and turn a quarter on for a boardslide</dd>
         <dt>Switch</dt><dd>Land a 180 and you ride backwards. Spin again, or slow down and press up to turn around</dd>
       </dl>
       <div class="load"><div id="loadbar"></div></div>

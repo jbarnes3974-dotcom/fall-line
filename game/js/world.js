@@ -140,9 +140,41 @@ export function jumpInfo(x, z) {
   return null;
 }
 export const onKicker = (x, z) => { const k = kickerAt(x, z); return !!k && k[1] <= k[0].Lt + 0.5; };
+
+// ---------- jibs: a ride-on box and a rail in the middle lane
+// Real park features: boxes ~0.5 m wide, rails a ~5 cm tube, both 0.4-0.6 m off the snow, with a snow
+// on-ramp built up to the start so you can ride straight on. They run parallel to the slope.
+export const jibs = [];
+export const JIB_RAMP = 2.6;
+function addJib(z, off, type, len, h) {
+  const cx = runCenter(z) + off, e = 2;
+  const dirx = (runCenter(z + e) - runCenter(z - e)) / (2 * e), l = Math.hypot(dirx, 1);
+  const ux = dirx / l, uz = 1 / l;
+  const y0 = terrainHeight(cx, z) + h, x1 = cx + ux * len, z1 = z + uz * len, y1 = terrainHeight(x1, z1) + h;
+  const d = new THREE.Vector3(x1 - cx, y1 - y0, z1 - z).normalize();
+  jibs.push({ type, x: cx, z, ux, uz, len, h, y0, y1, dir: d, half: type === 'box' ? 0.25 : 0.03, name: type === 'box' ? 'box' : 'rail' });
+}
+addJib(492, 0, 'box', 8, 0.45);
+addJib(606, 0, 'rail', 9, 0.55);
+addJib(712, 0, 'box', 12, 0.45);
+export function jibLocal(j, x, z) {
+  const rx = x - j.x, rz = z - j.z;
+  return [rx * j.ux + rz * j.uz, -rx * j.uz + rz * j.ux];
+}
+export const jibTop = (j, u) => j.y0 + (j.y1 - j.y0) * (u / j.len);
+// the snow on-ramp in front of each jib (wider than the feature so it's easy to hit)
+function rampAt(x, z) {
+  for (const j of jibs) {
+    if (Math.abs(z - j.z) > 6) continue;
+    const [u, v] = jibLocal(j, x, z);
+    if (u > -JIB_RAMP && u < 0 && Math.abs(v) < 0.9) { const t = (u + JIB_RAMP) / JIB_RAMP; return [j.h * t * 0.92, j.h * 0.92 / JIB_RAMP, j]; }
+  }
+  return null;
+}
 export function ground(x, z) {
   const k = kickerAt(x, z);
-  return terrainHeight(x, z) + (k ? jumpShape(k[0], k[1])[0] : 0);
+  const r = k ? null : rampAt(x, z);
+  return terrainHeight(x, z) + (k ? jumpShape(k[0], k[1])[0] : 0) + (r ? r[0] : 0);
 }
 const _n = new THREE.Vector3();
 export function normal(x, z, out = _n) {
@@ -151,6 +183,7 @@ export function normal(x, z, out = _n) {
   let gz = (terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
   const k = kickerAt(x, z);
   if (k) { const d = jumpShape(k[0], k[1])[1]; gx += d * k[0].ux; gz += d * k[0].uz; }
+  else { const r = rampAt(x, z); if (r) { gx += r[1] * r[2].ux; gz += r[1] * r[2].uz; } }
   return out.set(-gx, 1, -gz).normalize();
 }
 export function downhillYaw(x, z) {
@@ -410,9 +443,46 @@ export function buildSky() {
   return new THREE.Mesh(geo, mat);
 }
 
-export const debug = { kickers, runCenter };
+function buildJibs() {
+  const group = new THREE.Group();
+  const snow = new THREE.MeshStandardMaterial({ color: 0xf2f5fb, roughness: 0.9 });
+  const top = new THREE.MeshStandardMaterial({ color: 0x2b2d33, roughness: 0.35, metalness: 0.2 });
+  const side = new THREE.MeshStandardMaterial({ color: PAL.mustard, roughness: 0.6 });
+  const edge = new THREE.MeshStandardMaterial({ color: 0xc9ccd2, roughness: 0.3, metalness: 0.9 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb4442a, roughness: 0.4, metalness: 0.6 });
+  for (const j of jibs) {
+    const yaw = Math.atan2(j.ux, j.uz), pitch = Math.asin(-j.dir.y);
+    const mid = new THREE.Vector3(j.x + j.ux * j.len / 2, (j.y0 + j.y1) / 2, j.z + j.uz * j.len / 2);
+    const place = (m, dy = 0) => { m.position.copy(mid); m.position.y += dy; m.rotation.set(pitch, yaw, 0, 'YXZ'); m.castShadow = m.receiveShadow = true; group.add(m); return m; };
+    const L = j.len / Math.cos(pitch);
+    if (j.type === 'box') {
+      place(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, L), top), -0.015);
+      place(new THREE.Mesh(new THREE.BoxGeometry(0.52, j.h + 0.3, L), side), -0.03 - (j.h + 0.3) / 2);
+      for (const s of [-1, 1]) { const e = place(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.04, L), edge), -0.01); e.translateX(s * 0.255); }
+    } else {
+      const tube = place(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, L, 12), steel), -0.03);
+      tube.rotateX(Math.PI / 2);
+      for (let u = 0.6; u < j.len; u += (j.len - 1.2) / 2) {   // legs down to base plates in the snow
+        const x = j.x + j.ux * u, z = j.z + j.uz * u, y = jibTop(j, u);
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, j.h + 0.3, 8), steel);
+        leg.position.set(x, y - 0.06 - (j.h + 0.3) / 2, z); leg.castShadow = true; group.add(leg);
+      }
+    }
+    // snow on-ramp
+    const rg = new THREE.BufferGeometry(), P = [];
+    const corner = (u, v, up) => { const x = j.x + u * j.ux - v * j.uz, z = j.z + u * j.uz + v * j.ux; return [x, terrainHeight(x, z) + (up ? j.h * 0.92 * (u + JIB_RAMP) / JIB_RAMP : -0.2), z]; };
+    const A = corner(-JIB_RAMP, -0.9, 1), B = corner(-JIB_RAMP, 0.9, 1), C = corner(0, -0.9, 1), D = corner(0, 0.9, 1), C0 = corner(0, -0.9, 0), D0 = corner(0, 0.9, 0);
+    P.push(...A, ...C, ...B, ...B, ...C, ...D, ...C0, ...C, ...A, ...D0, ...B, ...D, ...C0, ...D0, ...C, ...C, ...D0, ...D);
+    rg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); rg.computeVertexNormals();
+    const ramp = new THREE.Mesh(rg, snow); ramp.receiveShadow = true; group.add(ramp);
+    snow.side = THREE.DoubleSide;
+  }
+  return group;
+}
+
+export const debug = { kickers, runCenter, jibs };
 export { terrainHeight, smooth, fbm, X0, X1, Z0, Z1 };
 export function buildWorld(scene) {
-  scene.add(buildTerrain(), buildKickers(), buildTrees(), buildMountains());
+  scene.add(buildTerrain(), buildKickers(), buildJibs(), buildTrees(), buildMountains());
 }
 export const SUN_DIR = new THREE.Vector3(-0.45, 0.42, -0.78).normalize();

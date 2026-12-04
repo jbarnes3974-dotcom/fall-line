@@ -204,10 +204,12 @@ function toast(text, sub = '', ms = 1600) {
 }
 function trickName(e) {
   const parts = [];
+  if (e.grind) parts.push(`${e.grind.name} (${e.grind.feature}, ${e.grind.time.toFixed(1)} s)`);
   if (e.flips) parts.push(e.flips > 0 ? 'Frontflip' : 'Backflip');
-  if (e.spin >= 180) parts.push(String(e.spin));
+  if (e.spin >= (e.grind ? 90 : 180)) parts.push(e.grind ? e.spin + ' out' : String(e.spin));
   if (e.grabs.length) parts.push(e.grabs.join(' to ') + ' grab');
   if (!parts.length) parts.push(e.air > 1.0 ? 'Big air' : 'Straight air');
+  if (e.grind && e.grind.fell) parts[0] += ', fell off';
   if (e.fromSwitch) parts.unshift('Switch');
   return parts.join(' · ') + (e.switch && !e.fromSwitch ? ', riding switch' : '');
 }
@@ -216,6 +218,7 @@ let runScore = 0, chain = 0, lastLandAt = -99, best = 0;
 try { best = +localStorage.getItem('fall-line-best') || 0; } catch (e) {}
 function scoreTrick(e, now) {
   let pts = e.air * 60 + e.dist * 4 + (e.spin / 180) * 150 + Math.abs(e.flips) * 350 + Math.min(1.2, e.grabTime) * 220;
+  if (e.grind) pts += e.grind.time * 260 * (e.grind.name === '50-50' ? 1 : 1.25) + (e.grind.feature === 'rail' ? 60 : 0);
   if (e.where === 'sweet') pts += 80;
   pts *= { stomped: 1.3, clean: 1, sketchy: 0.5 }[e.quality];
   chain = e.quality !== 'sketchy' && now - lastLandAt < 9 ? chain + 1 : 0;   // keep landing tricks to build a combo
@@ -317,7 +320,7 @@ function tick(dt) {
       }
       shake = Math.max(shake, 0.25 + 0.75 * k); dip = 0.25 + 0.5 * k;
       thump(0.3 + 0.7 * k);
-      const isTrick = e.spin >= 180 || e.flips || e.grabs.length;
+      const isTrick = e.spin >= 180 || e.flips || e.grabs.length || e.grind;
       if (e.air >= 0.55 || isTrick) {
         const { pts, mult } = scoreTrick(e, performance.now() / 1000);
         const landed = { stomped: 'Stomped it', clean: 'Clean', sketchy: 'Sketchy' }[e.quality];
@@ -329,6 +332,7 @@ function tick(dt) {
         $('combo').textContent = chain ? `combo x${Math.min(3, 1 + 0.25 * chain).toFixed(2).replace(/0$/, '')}` : '';
       }
     }
+    if (e.type === 'grind') { thump(0.25); if (showTricks) toast(e.name, 'on the ' + e.feature + ' · balance with ← →', 900); }
     if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; thump(0.8); const hit = ['Tree', 'Lift tower', 'Rock'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
   }
 
@@ -386,6 +390,9 @@ function tick(dt) {
 
   // HUD
   $('speed').textContent = Math.round(sp * 3.6);
+  const onRail = skier.mode === 'rail';
+  $('balance').classList.toggle('on', onRail);
+  if (onRail) { const b = clamp(-skier.bal, -1, 1); $('balance').firstChild.style.left = (50 + b * 50) + '%'; $('balance').firstChild.style.background = Math.abs(b) > 0.7 ? 'var(--rust)' : 'var(--mustard)'; }
   $('bar').style.width = clamp((1 - (skier.pos.z - START_Z) / (END_Z - START_Z)) * 100, 0, 100) + '%';
   $('alt').textContent = Math.round(skier.pos.y - ground(runCenter(END_Z), END_Z) + 10);
   updateAudio(skier);

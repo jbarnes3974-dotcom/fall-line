@@ -5,7 +5,7 @@
 // Bone rotations below are written in that space, so "+X rotation leans forward",
 // "-X on a thigh lifts the knee", whatever the bone axes in the file happen to be.
 import * as THREE from 'three';
-import { ground, normal, treeHit, downhillYaw, onKicker, jumpInfo } from './world.js';
+import { ground, normal, treeHit, downhillYaw, onKicker, jumpInfo, jibs, jibLocal, jibTop } from './world.js';
 
 const G = 9.81, D2R = Math.PI / 180;
 // Air rotation: you control it directly (hold to rotate, let go and the skier settles onto the
@@ -92,6 +92,7 @@ export class Skier {
     this.crashT = 0; this.tumble = V(); this.tumbleQ = new THREE.Quaternion();
     this.lastSteerSign = 0; this.dist = 0; this.slip = 0; this.yawRate = 0;
     this.strideT = 0; this.poleT = 0; this.prevSpeed = 0;
+    this.grind = null; this.fromRail = null; this.spinBase = 0; this.jib = null; this.bal = 0;
     this.takeoffPos = this.pos.clone(); this.takeoffYaw = yaw;
     this.up.set(0, 1, 0);
   }
@@ -101,8 +102,10 @@ export class Skier {
 
   // ------------------------------------------------------------ physics
   step(dt, inp) {
+    this.simT = (this.simT || 0) + dt;
     if (this.mode === 'ground') this.groundStep(dt, inp);
     else if (this.mode === 'air') this.airStep(dt, inp);
+    else if (this.mode === 'rail') this.railStep(dt, inp);
     else this.crashStep(dt, inp);
   }
 
@@ -190,6 +193,7 @@ export class Skier {
       this.takeoff(inp, popped); return;
     }
     this.pos.y = h;
+    if (this.tryMount()) return;
     const n2 = normal(this.pos.x, this.pos.z, V());
     const into = this.vel.dot(n2);
     if (into < 0) this.p.compV += Math.min(3, -into * 0.9);   // the knees soak up dips and compressions
@@ -205,6 +209,11 @@ export class Skier {
     this.takeoffYaw = this.yaw + this.visYawOff; this.visYawOff = 0;
     this.takeoffSwitch = this.switch;
     this.spin = 0; this.flip = 0; this.spinTarget = null; this.flipTarget = null;
+    // which spin angles line the skis up with the way you're travelling (not 0 if you leave a rail sideways)
+    const tv = this.vel.x * this.vel.x + this.vel.z * this.vel.z > 1 ? Math.atan2(this.vel.x, this.vel.z) : this.takeoffYaw;
+    const off = wrapPi(tv - this.takeoffYaw);
+    this.spinBase = off - Math.round(off / Math.PI) * Math.PI;
+    this.fromRail = this.grind || null; this.grind = null;
     this.spinVel = popped ? inp.steer * SPIN_MAX * 0.55 : 0; this.flipVel = 0;   // popping while turning starts a spin
     const back = V().copy(this.pos).addScaledVector(this.vel, -0.08);
     this.kickerAir = onKicker(back.x, back.z) || onKicker(this.pos.x, this.pos.z);
@@ -226,6 +235,14 @@ export class Skier {
     return damp(vel, clamp((target - angle) * 8, -cap, cap), 10, dt);
   }
 
+  jibAhead() {
+    for (const j of jibs) {
+      const [u, v] = jibLocal(j, this.pos.x + this.vel.x * 0.3, this.pos.z + this.vel.z * 0.3);
+      if (u > -0.5 && u < j.len - 1 && Math.abs(v) < 1.2 && this.pos.y > jibTop(j, Math.max(0, u)) - 0.3) return j;
+    }
+    return null;
+  }
+
   airStep(dt, inp) {
     this.airTime += dt;
     this.vel.y -= G * dt;
@@ -234,7 +251,13 @@ export class Skier {
     // spin: hold left/right to rotate, release and it lines up for the landing
     if (inp.steer) { this.spinVel = damp(this.spinVel, inp.steer * SPIN_MAX * tuck, 11, dt); this.spinTarget = null; }
     else {
-      if (this.spinTarget === null) this.spinTarget = this.settleTarget(this.spin, this.spinVel, Math.PI);
+      if (this.spinTarget === null) {
+        const j = this.jibAhead();
+        if (j) {   // about to land on a box or rail: settle on the nearest quarter turn, so a 90 on is possible
+          const b = wrapPi(Math.atan2(j.ux, j.uz) - this.takeoffYaw);
+          this.spinTarget = b + this.settleTarget(this.spin - b, this.spinVel, Math.PI / 2);
+        } else this.spinTarget = this.spinBase + this.settleTarget(this.spin - this.spinBase, this.spinVel, Math.PI);
+      }
       this.spinVel = this.settle(this.spin, this.spinVel, this.spinTarget, dt);
     }
     // flips only off a park jump; up = frontflip, down = backflip
@@ -254,16 +277,94 @@ export class Skier {
     } else this.grabType = null;
 
     this.pos.addScaledVector(this.vel, dt);
+    if (this.vel.y <= 0.5 && this.tryMount()) return;
     const h = ground(this.pos.x, this.pos.z);
     if (this.pos.y <= h) { this.pos.y = h; this.land(); return; }
     this.checkTrees();
+  }
+
+  // ------------------------------------------------------------ boxes and rails
+  // Land your skis on a box or rail (or ride up its on-ramp) and you lock on and slide along it.
+  // Skis along the feature is a 50-50; across it is a boardslide. Stay balanced (press the other way
+  // from the side you're tipping toward) and you ride it out the end; tip too far and you fall off.
+  tryMount() {
+    for (const j of jibs) {
+      if (Math.abs(this.pos.z - j.z) > j.len + 4) continue;
+      if (j === this.lastJib && this.simT - this.leftJibAt < 0.6) continue;   // just came off this one
+      const [u, v] = jibLocal(j, this.pos.x, this.pos.z);
+      if (u < 0 || u > j.len - 0.4) continue;
+      const top = jibTop(j, u), dy = this.pos.y - top;
+      if (Math.abs(v) < j.half + 0.28 && dy > -0.24 && dy < 0.4) {
+        const along = this.vel.dot(j.dir);
+        if (along < 1.2) return false;
+        // from the air you have to be coming down onto it, not still rising off a hop
+        if (this.mode === 'air' && this.vel.y - j.dir.y * along / Math.max(0.2, Math.hypot(j.dir.x, j.dir.z)) * Math.hypot(j.dir.x, j.dir.z) > 0.3) continue;
+        const faced = this.mode === 'air' ? this.takeoffYaw + this.spin : this.yaw + this.visYawOff;
+        const railYaw = Math.atan2(j.ux, j.uz);
+        const q = Math.round(wrapPi(faced - railYaw) / (Math.PI / 2));
+        const slide = q % 2 !== 0;
+        this.grindName = slide ? 'Boardslide' : Math.abs(q) === 2 ? 'Switch 50-50' : '50-50';
+        this.tucking = this.poling = this.skating = this.pizza = this.braking = false;
+        this.mode = 'rail'; this.jib = j; this.railU = u; this.railV = along;
+        this.yaw = railYaw + q * Math.PI / 2; this.visYawOff = wrapPi(faced - this.yaw);
+        this.switch = Math.abs(q) === 2;
+        this.bal = (Math.random() - 0.5) * 0.15 + clamp(v / (j.half + 0.28), -1, 1) * 0.25; this.balV = 0; this.balNoise = 0;
+        this.grindT = 0; this.spin = 0; this.flip = 0; this.flipVel = 0; this.spinVel = 0;
+        this.pos.set(j.x + j.ux * u, top, j.z + j.uz * u);
+        this.vel.copy(j.dir).multiplyScalar(along);
+        this.p.compV += 1.5;
+        this.events.push({ type: 'grind', name: this.grindName, feature: j.name });
+        return true;
+      }
+      // rode (or dropped) into the side or end of it
+      if (Math.abs(v) < j.half + 0.12 && dy < -0.24 && this.speed > 3) {
+        this.pos.x -= this.vel.x * 0.02; this.pos.z -= this.vel.z * 0.02;
+        this.crash('Hit the ' + j.name); return true;
+      }
+    }
+    return false;
+  }
+
+  railStep(dt, inp) {
+    const j = this.jib, slide = this.grindName === 'Boardslide';
+    // slides on plastic or steel: gravity along it, a little friction, air drag
+    const mu = j.type === 'box' ? 0.11 : 0.08;
+    this.railV += (-G * j.dir.y - mu * G * (1 - j.dir.y * j.dir.y) - 0.004 * this.railV * this.railV) * dt;
+    this.grindT += dt;
+    // balance: you naturally tip off unless you correct; rails are twitchier than boxes, slides steadier than 50-50s
+    const twitch = (j.type === 'rail' ? 10 : 6) * (slide ? 0.75 : 1);
+    if ((this.balTimer = (this.balTimer || 0) - dt) < 0) { this.balTimer = 0.2 + Math.random() * 0.35; this.balPush = Math.random() * 2 - 1; }
+    this.balNoise = damp(this.balNoise, this.balPush, 6, dt);   // the shoves you feel through your feet
+    this.balV += (this.bal * 5 + this.balNoise * twitch + inp.steer * 5.0 * (this.switch ? -1 : 1)) * dt;
+    this.balV *= Math.exp(-2.5 * dt);
+    this.bal += this.balV * dt;
+    const hz = Math.hypot(j.dir.x, j.dir.z);
+    this.railU += this.railV * hz * dt;
+    this.pos.set(j.x + j.ux * this.railU, jibTop(j, this.railU), j.z + j.uz * this.railU);
+    this.vel.copy(j.dir).multiplyScalar(this.railV);
+    const leave = (fell) => {
+      this.grind = { name: this.grindName, feature: j.name, time: this.grindT, fell };
+      this.lastJib = j; this.leftJibAt = this.simT;
+      const side = V().set(-j.uz, 0, j.ux).multiplyScalar(this.bal > 0 ? 1 : -1);   // world left of the rail
+      if (fell) this.vel.addScaledVector(side, 1.6);
+      this.pos.y += 0.02;
+      const popped = this.jumpHeld;
+      if (popped) { this.vel.y += HOP_MIN + (HOP_MAX - HOP_MIN) * this.charge * 0.6; this.jumpHeld = false; this.charge = 0; }
+      this.mode = 'ground'; this.visYawOff = 0;   // leave facing exactly the way you slid
+      this.takeoff(inp, popped);
+    };
+    if (inp.jump) { this.charge = Math.min(1, this.charge + dt * 2.6); this.jumpHeld = true; }
+    else if (this.jumpHeld) { leave(false); return; }   // pop off early
+    if (this.railU >= j.len) { leave(false); return; }
+    if (Math.abs(this.bal) > 1 || this.railV < 0.6) { leave(true); return; }
   }
 
   land() {
     const n = normal(this.pos.x, this.pos.z, V());
     const impact = Math.max(0, -this.vel.dot(n));
     const efh = impact * impact / (2 * G);
-    const halfTurns = Math.round(this.spin / Math.PI), spinErr = Math.abs(this.spin - halfTurns * Math.PI);
+    const rel = this.spin - this.spinBase;
+    const halfTurns = Math.round(rel / Math.PI), spinErr = Math.abs(rel - halfTurns * Math.PI);
     const flips = Math.round(this.flip / (2 * Math.PI)), flipErr = Math.abs(this.flip - flips * 2 * Math.PI);
     const err = Math.max(spinErr, flipErr * 1.2);
     const dist = Math.hypot(this.pos.x - this.takeoffPos.x, this.pos.z - this.takeoffPos.z);
@@ -274,7 +375,7 @@ export class Skier {
     if (flipErr > 0.9 || spinErr > 1.05 || efh > EFH_CRASH || (stillGrabbing && efh > EFH_STOMP)) {
       this.crash(efh > EFH_CRASH ? (where === 'overshot' ? 'Overshot the landing' : where === 'cased' ? 'Cased the table' : 'Landed too hard')
         : stillGrabbing ? 'Still grabbing'
-        : (flipErr * 1.2 >= spinErr ? Math.abs(this.flip) < Math.abs(flips * 2 * Math.PI) : Math.abs(this.spin) < Math.abs(halfTurns * Math.PI)) ? 'Under-rotated' : 'Over-rotated'); return;
+        : (flipErr * 1.2 >= spinErr ? Math.abs(this.flip) < Math.abs(flips * 2 * Math.PI) : Math.abs(rel) < Math.abs(halfTurns * Math.PI)) ? 'Under-rotated' : 'Over-rotated'); return;
     }
     this.mode = 'ground';
     // land facing forwards or backwards, whichever is closer to the way you're moving
@@ -284,14 +385,16 @@ export class Skier {
     this.yaw = this.switch ? travel + Math.PI : travel;
     this.visYawOff = wrapPi(faced - this.yaw);
     const cased = where === 'cased';   // landing on the flat table jars you even when it isn't a big drop
-    const quality = err < 0.3 && efh < EFH_STOMP && !stillGrabbing && !cased ? 'stomped' : err > 0.65 || efh > EFH_OK || stillGrabbing || cased ? 'sketchy' : 'clean';
+    const fell = this.fromRail && this.fromRail.fell;
+    const quality = err < 0.3 && efh < EFH_STOMP && !stillGrabbing && !cased && !fell ? 'stomped' : err > 0.65 || efh > EFH_OK || stillGrabbing || cased || fell ? 'sketchy' : 'clean';
     this.vel.addScaledVector(n, -this.vel.dot(n));
     if (this.vel.length() > 0.5) this.vel.multiplyScalar(quality === 'sketchy' ? 0.8 : quality === 'clean' ? 0.97 : 1);
     this.p.compV = Math.min(7, 1.2 + impact * 0.6);    // knees absorb the hit, then spring back
     if (quality === 'sketchy') this.p.wobble = 1;
     this.prevSpeed = this.vel.length();
     this.events.push({
-      type: 'land', air: this.airTime, spin: Math.abs(halfTurns) * 180, flips, grabs: [...this.grabbed],
+      type: 'land', air: this.airTime, flips, grabs: [...this.grabbed], grind: this.fromRail,
+      spin: this.fromRail ? Math.round(Math.abs(this.spin) / (Math.PI / 2)) * 90 : Math.abs(halfTurns) * 180,
       grabTime: Object.values(this.grabTime).reduce((a, b) => a + b, 0),
       switch: this.switch, fromSwitch: this.takeoffSwitch, impact, efh, quality, dist, where,
     });
@@ -335,12 +438,12 @@ export class Skier {
 
   // ------------------------------------------------------------ animation
   animate(dt, inp) {
-    const p = this.p, sp = this.speed, onSnow = this.mode === 'ground', air = this.mode === 'air', crashed = this.mode === 'crash';
+    const p = this.p, sp = this.speed, rail = this.mode === 'rail', onSnow = this.mode === 'ground' || rail, air = this.mode === 'air', crashed = this.mode === 'crash';
     this.t += dt;
 
     // pose targets
     const target = {
-      crouch: crashed ? 0.5 : air ? (this.grabType ? 0.95 : 0.45) : this.tucking ? 0.8 : this.braking ? 0.5 : this.pizza ? 0.42 : this.skating ? 0.38 : 0.36 + 0.1 * Math.min(1, sp / 15),
+      crouch: crashed ? 0.5 : rail ? 0.5 + Math.abs(this.bal) * 0.2 : air ? (this.grabType ? 0.95 : 0.45) : this.tucking ? 0.8 : this.braking ? 0.5 : this.pizza ? 0.42 : this.skating ? 0.38 : 0.36 + 0.1 * Math.min(1, sp / 15),
       tuck: onSnow && this.tucking ? 1 : 0,
       brake: onSnow && this.braking && sp > 1.5 ? 1 : 0,
       pizza: onSnow && this.pizza ? 1 : 0,
@@ -348,7 +451,7 @@ export class Skier {
       pole: onSnow && this.poling ? 1 : 0,
       air: air ? 1 : 0,
       grab: air && this.grabType ? 1 : 0,
-      spread: air && !this.grabType ? Math.min(1, Math.abs(this.spinVel) / 4 + 0.35) : 0,
+      spread: air && !this.grabType ? Math.min(1, Math.abs(this.spinVel) / 4 + 0.35) : rail ? 0.55 + Math.abs(this.bal) * 0.45 : 0,
       crash: crashed ? 1 : 0,
       look: onSnow && this.switch ? 1 : 0,
     };
@@ -363,7 +466,7 @@ export class Skier {
     if (onSnow) this.grabType = null;
 
     // lean into the turn from the real turning force (speed x turn rate vs gravity); backwards it mirrors
-    const leanT = onSnow ? clamp(Math.atan2(sp * this.yawRate * Math.min(1, sp / 6), G), -0.9, 0.9) * (this.switch ? -1 : 1) : 0;
+    const leanT = rail ? this.bal * 0.45 : onSnow ? clamp(Math.atan2(sp * this.yawRate * Math.min(1, sp / 6), G), -0.9, 0.9) * (this.switch ? -1 : 1) : 0;
     p.lean = damp(p.lean, leanT, 7, dt);
     p.brakeYaw = damp(p.brakeYaw, p.brake * 1.3 * this.brakeSide, 9, dt);
 
