@@ -2,7 +2,7 @@
 // piste-edge poles and rocks. Everything here sits on the same height grid the skier rides on.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { terrainHeight, runCenter, RUN_HALF, LIFT_X, kickers, PARK_Z0, PARK_Z1, START_Z, addObstacle, smooth, fbm, X0, X1, Z0, Z1, PAL } from './world.js';
+import { terrainHeight, runCenter, RUN_HALF, LIFT_X, kickers, PARK_Z0, PARK_Z1, START_Z, addObstacle, smooth, fbm, X0, X1, Z0, Z1, PAL, MOGULS } from './world.js';
 
 let seed = 11;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -233,6 +233,14 @@ function buildSigns(group) {
   }, 1024, 256);
   const zP = PARK_Z0 - 40;
   group.add(signBoard(park, 6, 1.5, 1.6, runCenter(zP) - RUN_HALF + 4, zP, Math.PI));
+
+  const bumps = signTexture((g, w, h) => {
+    g.fillStyle = '#efe4cc'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#1b1b1b'; g.save(); g.translate(110, h / 2); g.rotate(Math.PI / 4); g.fillRect(-52, -52, 104, 104); g.restore();   // black diamond
+    g.font = `900 104px ${FONT}`; g.textBaseline = 'middle'; g.fillText('MOGULS', 200, h / 2 + 6);
+  });
+  const zM = MOGULS.z0 - 14;
+  group.add(signBoard(bumps, 2.4, 1.2, 1.2, runCenter(zM) + MOGULS.v1 + 1, zM, Math.PI));
 
   // a size marker beside the run-in of every jump, like park crews put up
   const sizeTex = {};

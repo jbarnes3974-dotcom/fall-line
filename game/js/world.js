@@ -171,10 +171,36 @@ function rampAt(x, z) {
   }
   return null;
 }
+// ---------- mogul field: on the skier's left of the run below the park
+// Real moguls are ~0.6-1 m tall, 3-5 m apart, in staggered lines skiers carve into them.
+export const MOGULS = { z0: 1010, z1: 1170, v0: 3, v1: 31, A: 0.75, L: 4.2 };
+function mogulAt(x, z) {
+  const M = MOGULS;
+  if (z < M.z0 - 1 || z > M.z1 + 1) return null;
+  const v = x - runCenter(z);
+  if (v < M.v0 - 1 || v > M.v1 + 1) return null;
+  const fade = smooth(M.z0, M.z0 + 6, z) * (1 - smooth(M.z1 - 6, M.z1, z)) * smooth(M.v0, M.v0 + 3, v) * (1 - smooth(M.v1 - 3, M.v1, v));
+  if (fade <= 0) return null;
+  const w = 2 * Math.PI / (M.L * Math.SQRT2);
+  const a = (v + z) * w, b = (v - z) * w;            // diagonal, staggered lines of bumps
+  const ca = 0.5 + 0.5 * Math.cos(a), cb = 0.5 + 0.5 * Math.cos(b);
+  const vary = 0.7 + 0.6 * fbm(v / 6 + 3, z / 6, 2);   // no two bumps quite the same
+  const h = M.A * fade * vary * ca * cb;
+  // slope (fade treated as constant: it changes over metres, the bumps over centimetres)
+  const da = -0.5 * Math.sin(a) * w * cb, db = -0.5 * Math.sin(b) * w * ca;
+  return [h, M.A * fade * vary * (da + db), M.A * fade * vary * (da - db)];   // [height, d/dv, d/dz]
+}
+export const mogulHeight = (x, z) => { const m = mogulAt(x, z); return m ? m[0] : 0; };
+// how deep and soft the snow is: 0 on the groomed run, 1 in the untracked powder off the sides
+export function powderAt(x, z) {
+  const ad = Math.abs(x - runCenter(z));
+  return smooth(RUN_HALF - 1, RUN_HALF + 7, ad);
+}
 export function ground(x, z) {
   const k = kickerAt(x, z);
   const r = k ? null : rampAt(x, z);
-  return terrainHeight(x, z) + (k ? jumpShape(k[0], k[1])[0] : 0) + (r ? r[0] : 0);
+  const m = k ? null : mogulAt(x, z);
+  return terrainHeight(x, z) + (k ? jumpShape(k[0], k[1])[0] : 0) + (r ? r[0] : 0) + (m ? m[0] : 0);
 }
 const _n = new THREE.Vector3();
 export function normal(x, z, out = _n) {
@@ -183,7 +209,10 @@ export function normal(x, z, out = _n) {
   let gz = (terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
   const k = kickerAt(x, z);
   if (k) { const d = jumpShape(k[0], k[1])[1]; gx += d * k[0].ux; gz += d * k[0].uz; }
-  else { const r = rampAt(x, z); if (r) { gx += r[1] * r[2].ux; gz += r[1] * r[2].uz; } }
+  else {
+    const r = rampAt(x, z); if (r) { gx += r[1] * r[2].ux; gz += r[1] * r[2].uz; }
+    const m = mogulAt(x, z); if (m) { gx += m[1]; gz += m[2] - m[1] * (runCenter(z + 0.5) - runCenter(z - 0.5)); }
+  }
   return out.set(-gx, 1, -gz).normalize();
 }
 export function downhillYaw(x, z) {
@@ -204,6 +233,7 @@ function placeTrees() {
     const glade = fbm(x / 60, z / 60, 2);
     let p = smooth(RUN_HALF + 2, RUN_HALF + 22, ad) * (0.35 + 0.65 * glade);
     if (ad < RUN_HALF && glade > 0.72 && (z < 420 || z > 820)) p = 0.08;  // a few lone trees on the run edge
+    if (z > 1000 && z < 1180 && ad < RUN_HALF + 2) continue;   // keep the mogul field clear
     if (rnd() > p) continue;
     if (z > PARK_Z0 - 30 && z < PARK_Z1 + 30 && ad < RUN_HALF + 4) continue;
     if (Math.abs(x - LIFT_X) < 10) continue;   // the lift line is cut through the trees
@@ -480,9 +510,37 @@ function buildJibs() {
   return group;
 }
 
+function buildMoguls(mat) {
+  const M = MOGULS, step = 0.35;
+  const nv = Math.round((M.v1 - M.v0 + 2) / step) + 1, nz = Math.round((M.z1 - M.z0 + 2) / step) + 1;
+  const pos = new Float32Array(nv * nz * 3), col = new Float32Array(nv * nz * 3), uv = new Float32Array(nv * nz * 2), pis = new Float32Array(nv * nz * 2);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nv; i++) {
+    const z = M.z0 - 1 + j * step, x = runCenter(z) + M.v0 - 1 + i * step, k = j * nv + i;
+    const m = mogulAt(x, z);
+    pos.set([x, terrainHeight(x, z) + (m ? m[0] : 0), z], k * 3);
+    const shade = m ? 1 - 0.05 * (1 - m[0] / M.A) : 1;    // scraped troughs read a touch greyer
+    col.set([0.95 * shade, 0.96 * shade, 0.99 * shade], k * 3);
+    uv.set([x / 6, z / 6], k * 2);
+    pis.set([0, x], k * 2);
+  }
+  const idx = [];
+  for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nv - 1; i++) { const a = j * nv + i, b = a + 1, c = a + nv, d = c + 1; idx.push(a, c, b, b, c, d); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('piste', new THREE.BufferAttribute(pis, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const m2 = mat.clone(); m2.polygonOffset = true; m2.polygonOffsetFactor = -1; m2.polygonOffsetUnits = -1;
+  m2.onBeforeCompile = mat.onBeforeCompile;
+  const mesh = new THREE.Mesh(g, m2); mesh.receiveShadow = true; mesh.castShadow = true;
+  return mesh;
+}
+
 export const debug = { kickers, runCenter, jibs };
 export { terrainHeight, smooth, fbm, X0, X1, Z0, Z1 };
 export function buildWorld(scene) {
-  scene.add(buildTerrain(), buildKickers(), buildJibs(), buildTrees(), buildMountains());
+  const terrain = buildTerrain();
+  scene.add(terrain, buildMoguls(terrain.material), buildKickers(), buildJibs(), buildTrees(), buildMountains());
 }
 export const SUN_DIR = new THREE.Vector3(-0.45, 0.42, -0.78).normalize();

@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { Skier } from './skier.js';
-import { runCenter, RUN_HALF, START_Z, END_Z, PARK_Z0, PARK_Z1, kickers, ground, treeHit } from './world.js';
+import { runCenter, RUN_HALF, START_Z, END_Z, PARK_Z0, PARK_Z1, kickers, ground, treeHit, MOGULS } from './world.js';
 
 const OUTFITS = [
   { Jacket: 0x2f6fb5, StripeRust: 0xefe4cc, StripeCream: 0x1f2c45, Pants: 0x1b1b1f, Helmet: 0x1b1b1f, Lens: 0x6fb7e0 },
@@ -80,9 +80,11 @@ export class Crowd {
       lane = k ? k.x - runCenter(k.z) : lane;
       npc.target = k;
     } else if (inPark) lane = npc.side * (RUN_HALF - 9);   // everyone else skis the sides of the park
+    const inBumps = z > MOGULS.z0 - 40 && z < MOGULS.z1 + 5;
+    if (inBumps) lane = -16;   // the groomed side, away from the mogul field
     const straight = npc.kind === 'park' && inPark;
     if (npc.useJibs && inPark && z < 735 && sp > 8.5) inp.brake = true;
-    const amp = straight ? 0 : inPark ? 3 : st.amp * (sp > st.speed ? 1.25 : 1);
+    const amp = straight ? 0 : inPark || inBumps ? 3 : st.amp * (sp > st.speed ? 1.25 : 1);
     const zt = z + look;
     const tx = runCenter(zt) + lane + amp * Math.sin((zt / st.period) * Math.PI + npc.phase);
     // steer toward that point; the direction of travel is what matters, switch or not

@@ -99,7 +99,8 @@ trackGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRA
   for (let i = 0; i < TRACK_MAX; i++) idx.set([i * 4, i * 4 + 2, i * 4 + 1, i * 4 + 1, i * 4 + 2, i * 4 + 3], i * 6);
   trackGeo.setIndex(new THREE.BufferAttribute(idx, 1));
 }
-const tracks = new THREE.Mesh(trackGeo, new THREE.MeshLambertMaterial({ color: 0xa3b5cc, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+trackGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TRACK_MAX * 4 * 3).fill(1), 3));
+const tracks = new THREE.Mesh(trackGeo, new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xa3b5cc, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
 tracks.frustumCulled = false; tracks.receiveShadow = true;
 scene.add(tracks);
 let trackHead = 0, lastTrack = null;
@@ -108,13 +109,14 @@ let trackHead = 0, lastTrack = null;
 function laySkiTracks(sk, prev) {
   if (sk.mode !== 'ground') return null;
   const [a, b] = sk.skiPoints();
-  const skid = sk.p.brake > 0.3, tw = 0.05 + sk.p.pizza * 0.05;
+  const pow = sk.powder || 0;   // in powder the skis cut a deep trench that reads darker and wider
+  const skid = sk.p.brake > 0.3, tw = 0.05 + sk.p.pizza * 0.05 + pow * 0.09, shade = 1 - pow * 0.22;
   if (!prev) return [a, b];
   if (a.distanceTo(prev[0]) <= 0.5) return prev;
-  if (a.distanceTo(prev[0]) < 4) { addTrack(prev[0], a, skid ? 0.28 : tw); if (!skid) addTrack(prev[1], b, tw); }
+  if (a.distanceTo(prev[0]) < 4) { addTrack(prev[0], a, skid ? 0.28 : tw, shade); if (!skid) addTrack(prev[1], b, tw, shade); }
   return [a, b];
 }
-function addTrack(a, b, w) {
+function addTrack(a, b, w, shade = 1) {
   const P = trackGeo.attributes.position, i = trackHead % TRACK_MAX;
   const d = new THREE.Vector3().subVectors(b, a); d.y = 0;
   if (d.lengthSq() < 1e-4) return;
@@ -122,7 +124,9 @@ function addTrack(a, b, w) {
   const sx = d.z * w, sz = -d.x * w;
   const put = (k, p, s) => P.setXYZ(i * 4 + k, p.x + sx * s, ground(p.x + sx * s, p.z + sz * s) + 0.025, p.z + sz * s);
   put(0, a, 1); put(1, a, -1); put(2, b, 1); put(3, b, -1);
-  P.needsUpdate = true; trackHead++;
+  const C = trackGeo.attributes.color;
+  for (let k = 0; k < 4; k++) C.setXYZ(i * 4 + k, shade, shade, shade * 1.02);
+  P.needsUpdate = true; C.needsUpdate = true; trackHead++;
 }
 
 const SPRAY = 900;
@@ -341,13 +345,14 @@ function tick(dt) {
     lastTrack = laySkiTracks(skier, lastTrack);
     const [a, b, f, s] = skier.skiPoints();
     const sp = skier.speed;
-    const amount = (skier.p.brake * 2.5 + skier.slip * 2 + Math.abs(skier.p.lean) * 0.6) * Math.min(1, sp / 8);
+    const pw = skier.powder || 0;
+    const amount = (skier.p.brake * 2.5 + skier.slip * 2 + Math.abs(skier.p.lean) * (0.6 + pw * 3) + pw * 0.8) * Math.min(1, sp / 8);
     if (Math.random() < amount * dt * 40) {
       const tail = a.clone().addScaledVector(f, -0.5);
       const side = Math.sign(skier.p.brakeYaw || skier.p.lean || 1);
       const v = new THREE.Vector3().copy(skier.vel).multiplyScalar(0.35).addScaledVector(s, -side * (1 + skier.p.brake * 3));
-      v.y += 1.2 + skier.p.brake * 1.5;
-      emit(tail, v, 1 + Math.floor(amount * 3));
+      v.y += 1.2 + skier.p.brake * 1.5 + pw * 2.2;
+      emit(pw > 0.5 ? skier.pos.clone().setY(skier.pos.y + 0.1) : tail, v, 1 + Math.floor(amount * 3), 1.2 + pw * 1.3);
     }
   } else lastTrack = null;
   updateSpray(dt);

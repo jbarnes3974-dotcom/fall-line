@@ -5,7 +5,7 @@
 // Bone rotations below are written in that space, so "+X rotation leans forward",
 // "-X on a thigh lifts the knee", whatever the bone axes in the file happen to be.
 import * as THREE from 'three';
-import { ground, normal, treeHit, downhillYaw, onKicker, jumpInfo, jibs, jibLocal, jibTop } from './world.js';
+import { ground, normal, treeHit, downhillYaw, onKicker, jumpInfo, jibs, jibLocal, jibTop, powderAt } from './world.js';
 
 const G = 9.81, D2R = Math.PI / 180;
 // Air rotation: you control it directly (hold to rotate, let go and the skier settles onto the
@@ -92,7 +92,7 @@ export class Skier {
     this.crashT = 0; this.tumble = V(); this.tumbleQ = new THREE.Quaternion();
     this.lastSteerSign = 0; this.dist = 0; this.slip = 0; this.yawRate = 0;
     this.strideT = 0; this.poleT = 0; this.prevSpeed = 0;
-    this.grind = null; this.fromRail = null; this.spinBase = 0; this.jib = null; this.bal = 0;
+    this.grind = null; this.fromRail = null; this.spinBase = 0; this.jib = null; this.bal = 0; this.powder = 0;
     this.takeoffPos = this.pos.clone(); this.takeoffYaw = yaw;
     this.up.set(0, 1, 0);
   }
@@ -116,6 +116,7 @@ export class Skier {
     const S = V().crossVectors(n, F).normalize();           // points to the skier's left
     const dir = this.switch ? -1 : 1;                        // riding backwards: travel is behind the tips
     const speed = this.vel.length();
+    const pow = this.powder = powderAt(this.pos.x, this.pos.z);   // deep snow off the groomed run
 
     // riding backwards and nearly stopped: up steps you back around to face forwards
     if (this.switch && inp.up && speed < 3) { this.switch = false; this.yaw += Math.PI; this.visYawOff = wrapPi(this.visYawOff - Math.PI); }
@@ -133,6 +134,7 @@ export class Skier {
     if (this.tucking) rate *= 0.55;
     if (this.braking) rate *= 0.7;
     if (this.pizza) rate *= 0.75;
+    rate *= 1 - 0.2 * pow;
     this.yawRate = this.steer * rate;
     this.yaw += this.yawRate * dt;
     const sgn = Math.sign(Math.round(inp.steer));
@@ -146,7 +148,7 @@ export class Skier {
 
     // edge grip: kill sideways motion; carving redirects speed instead of making it
     const vf = this.vel.dot(F), vs = this.vel.dot(S);
-    const grip = this.braking ? 1.6 : this.pizza ? 4 : 7.5;
+    const grip = (this.braking ? 1.6 : this.pizza ? 4 : 7.5) * (1 - 0.3 * pow);
     const vs2 = vs * Math.exp(-grip * dt);
     const lost = Math.abs(vs) - Math.abs(vs2);
     const kept = Math.max(0, this.vel.length() - lost * (this.braking ? 1 : 0.18));
@@ -157,7 +159,10 @@ export class Skier {
 
     // snow friction, air drag, braking (a pizza scrubs speed gently, a hockey stop hard)
     const k = this.tucking ? 0.0018 : 0.0042;
-    const dec = 0.045 * G * n.y + k * speed * speed + (this.braking ? 7.5 : 0) + (this.pizza ? 2.6 + 0.25 * speed : 0) + 3.5 * this.slip;
+    // powder pushes back on the skis: a steady drag plus a part that grows with speed, so deep snow
+    // holds you around 35-45 km/h on a slope where the groomer would let you run at 70
+    const dec = 0.045 * G * n.y + k * speed * speed + (this.braking ? 7.5 : 0) + (this.pizza ? 2.6 + 0.25 * speed : 0) + 3.5 * this.slip
+      + pow * (0.6 + 0.011 * speed * speed);
     const sp = this.vel.length();
     if (sp > 0) this.vel.multiplyScalar(Math.max(0, sp - dec * dt) / sp);
 
@@ -497,7 +502,8 @@ export class Skier {
     // in the air the body turns about its centre of mass; on snow it rolls over the skis' edges
     const h = this.COM * p.pivotH;
     const drop = crashed ? Math.min(1, this.crashT * 3) * (this.COM - 0.3) : 0;
-    this.obj.position.copy(this.pos).addScaledVector(this.up, h - drop);
+    p.sink = damp(p.sink || 0, onSnow && !rail ? (this.powder || 0) * 0.24 : 0, 6, dt);   // skis disappear into deep snow
+    this.obj.position.copy(this.pos).addScaledVector(this.up, h - drop - p.sink);
     this.pivot.quaternion.copy(q);
     this.offset.position.y = -h;
   }
