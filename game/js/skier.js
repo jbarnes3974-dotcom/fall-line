@@ -428,6 +428,7 @@ export class Skier {
     const anyKey = inp && (inp.steer || inp.up || inp.brake || inp.jump || inp.grab);
     if (this.crashT > 1.1 || (this.crashT > 0.3 && anyKey && !this.crashKeyHeld)) {
       this.reset(this.pos.x, this.pos.z);
+      this.p.rise = 1;   // the animation stands back up from where you were lying
       this.events.push({ type: 'getup' });
     }
   }
@@ -469,6 +470,11 @@ export class Skier {
     p.pivotH = damp(p.pivotH, air || crashed ? 1 : 0, air ? 12 : 6, dt);
     this.visYawOff = damp(this.visYawOff, 0, 6, dt);
     if (onSnow) this.grabType = null;
+    p.rise = damp(p.rise || 0, 0, 4.5, dt);
+    // standing still for a moment: idle (look around, shift weight, fiddle with goggles, tap a pole)
+    const busy = inp && (inp.steer || inp.up || inp.brake || inp.jump || inp.grab);
+    this.stillT = this.mode === 'ground' && sp < 0.4 && !busy ? (this.stillT || 0) + dt : 0;
+    p.idle = damp(p.idle || 0, this.stillT > 1.2 ? 1 : 0, 2.5, dt);
 
     // lean into the turn from the real turning force (speed x turn rate vs gravity); backwards it mirrors
     const leanT = rail ? this.bal * 0.45 : onSnow ? clamp(Math.atan2(sp * this.yawRate * Math.min(1, sp / 6), G), -0.9, 0.9) * (this.switch ? -1 : 1) : 0;
@@ -498,10 +504,11 @@ export class Skier {
       const lieDown = new THREE.Quaternion().setFromAxisAngle(AX, Math.min(1, this.crashT * 3) * 1.35);
       q.multiply(lieDown).multiply(this.tumbleQ);
     } else this.tumbleQ.identity();
+    if (p.rise > 0.01) q.multiply(new THREE.Quaternion().setFromAxisAngle(AX, 1.35 * p.rise * p.rise));
 
     // in the air the body turns about its centre of mass; on snow it rolls over the skis' edges
     const h = this.COM * p.pivotH;
-    const drop = crashed ? Math.min(1, this.crashT * 3) * (this.COM - 0.3) : 0;
+    const drop = crashed ? Math.min(1, this.crashT * 3) * (this.COM - 0.3) : (p.rise || 0) * p.rise * (this.COM - 0.3);
     p.sink = damp(p.sink || 0, onSnow && !rail ? (this.powder || 0) * 0.24 : 0, 6, dt);   // skis disappear into deep snow
     this.obj.position.copy(this.pos).addScaledVector(this.up, h - drop - p.sink);
     this.pivot.quaternion.copy(q);
@@ -511,7 +518,12 @@ export class Skier {
   pose() {
     const p = this.p, R = this.rig, t = this.t;
     const turnDip = Math.abs(p.lean) * 0.15;                         // sink low through the turn, rise between turns
-    const c = clamp(p.crouch + p.comp * 0.75 + turnDip, 0, 1);
+    const c = clamp(p.crouch + p.comp * 0.75 + turnDip + (p.rise || 0) * 0.5, 0, 1);
+    const idle = p.idle || 0;
+    const bump = (x, a, b) => clamp(Math.min((x - a) / 0.04, (b - x) / 0.04), 0, 1);   // 0-1 window with soft edges
+    const goggles = idle * bump((t % 9) / 9, 0.55, 0.7);      // every so often, push the goggles up a bit
+    const tap = idle * bump((t % 4.3) / 4.3, 0.1, 0.18);      // and knock snow off with a pole tap
+    const idleLook = idle * (0.5 * Math.sin(t * 0.37) + 0.25 * Math.sin(t * 0.9 + 1));
     const a = (10 + 70 * c) * D2R;
     const upright = -p.pitch * 0.85 * (1 - p.air);                  // stand vertical on a steep slope
     const counter = p.lean * 0.45;                                  // angulation: hips and chest stay over the edges
@@ -529,7 +541,7 @@ export class Skier {
       legBend[s] = Math.abs(p.lean) > 0.01 ? bendForReach(base + (inside ? -tilt : tilt), upright) : a;
     }
 
-    R.set('hips', upright + polePush * 0.1, -p.brakeYaw * 0.35 + p.skate * stride * 0.12, counter * 0.6 + p.skate * stride * 0.08);
+    R.set('hips', upright + polePush * 0.1, -p.brakeYaw * 0.35 + p.skate * stride * 0.12, counter * 0.6 + p.skate * stride * 0.08 + idle * 0.05 * Math.sin(t * 0.5));
     for (const s of ['L', 'R']) {
       const side = s === 'L' ? 1 : -1;
       const al = legBend[s];
@@ -551,8 +563,8 @@ export class Skier {
     const turnLook = this.steer * 0.28 * (1 - p.air) * (this.switch ? 0 : 1);
     R.set('spine', lean * 0.55 + breathe, -p.brakeYaw * 0.3 + look * 0.35 + turnLook * 0.3, counter * 0.4 - p.skate * stride * 0.05);
     R.set('chest', lean * 0.45 + breathe, -p.brakeYaw * 0.25 + look * 0.35 + turnLook * 0.3, counter * 0.2);
-    R.set('neck', -lean * 0.45, look * 0.35 + turnLook * 0.4, 0);
-    R.set('head', -lean * 0.5, p.brakeYaw * 0.2 + look * 0.45 + turnLook * 0.5, -counter * 0.3);
+    R.set('neck', -lean * 0.45, look * 0.35 + turnLook * 0.4 + idleLook * 0.4, 0);
+    R.set('head', -lean * 0.5 + goggles * 0.15, p.brakeYaw * 0.2 + look * 0.45 + turnLook * 0.5 + idleLook * 0.5, -counter * 0.3);
 
     // arms: poles forward, balance against the lean, swing with strides, plant on turns and when poling
     for (const s of ['L', 'R']) {
@@ -562,12 +574,13 @@ export class Skier {
       const sway = Math.sin(t * 1.9 + side) * 0.04 + (inside ? -1 : 1) * Math.abs(p.lean) * 0.25;
       const swing = -p.skate * stride * side * 0.55;                // arms swing against the legs
       const poleArm = p.pole * (plantPh < 0.4 ? -0.9 + polePush * 1.6 : -0.9 + (plantPh - 0.4) / 0.6 * 0.2);
-      const fwd = (-(30 + 18 * p.tuck + 22 * plant) * D2R + swing) * (1 - p.pole) + poleArm - sway * 0.3;
+      const g = s === 'R' ? goggles : 0, tp = s === 'L' ? tap : 0;
+      const fwd = (-(30 + 18 * p.tuck + 22 * plant) * D2R + swing) * (1 - p.pole) + poleArm - sway * 0.3 - g * 1.0 - tp * 0.35;
       const out = side * ((20 - 8 * p.tuck + 45 * p.spread) * D2R + sway);
       R.set('clavicle_' + s, 0, 0, side * (p.spread * 0.15));
       R.set('upperarm_' + s, fwd * (1 - grabArm) - grabArm * 0.55, 0, out * (1 - grabArm) + side * grabArm * (this.grabType === 'Tail' ? 0.25 : -0.1));
-      R.set('forearm_' + s, (-(30 + 52 * p.tuck - 25 * plant) * D2R * (1 - p.pole) - p.pole * 0.25) * (1 - grabArm) - grabArm * 0.1, 0, -side * 0.1 * p.tuck);
-      R.set('hand_' + s, (12 + 10 * plant) * D2R, 0, 0);
+      R.set('forearm_' + s, (-(30 + 52 * p.tuck - 25 * plant) * D2R * (1 - p.pole) - p.pole * 0.25) * (1 - grabArm) - grabArm * 0.1 - g * 2.1 + tp * 0.3, 0, -side * 0.1 * p.tuck);
+      R.set('hand_' + s, (12 + 10 * plant) * D2R + g * 2.4, 0, 0);
     }
     if (p.wobble > 0.02) {    // arms windmill after a sketchy landing
       const w = p.wobble;
