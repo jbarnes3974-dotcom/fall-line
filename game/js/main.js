@@ -1,0 +1,327 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug } from './world.js';
+import { Skier } from './skier.js';
+
+const $ = id => document.getElementById(id);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+// ---------------------------------------------------------------- renderer + scene
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+$('view').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const HORIZON = new THREE.Color(0xd3e2f0);
+scene.fog = new THREE.Fog(HORIZON, 120, 2600);
+const sky = buildSky(); scene.add(sky);
+
+// reflections on the helmet and lens come from the sky itself
+{
+  const pm = new THREE.PMREMGenerator(renderer), envScene = new THREE.Scene();
+  envScene.add(buildSky());
+  const snowFloor = new THREE.Mesh(new THREE.CircleGeometry(5000, 16).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xe6edf5 }));
+  snowFloor.position.y = -10; envScene.add(snowFloor);
+  scene.environment = pm.fromScene(envScene, 0.04).texture;
+  scene.environmentIntensity = 0.55;
+}
+
+scene.add(new THREE.HemisphereLight(0xc4d8f2, 0xf4efe6, 1.35));
+const sun = new THREE.DirectionalLight(0xfff0da, 2.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 400 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
+scene.add(sun, sun.target);
+
+buildWorld(scene);
+
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 12000);
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+});
+
+// ---------------------------------------------------------------- input (keyboard + gamepad)
+const keys = new Set();
+const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyA', 'KeyD', 'KeyW', 'KeyS', 'ShiftLeft', 'ShiftRight', 'KeyJ', 'KeyK'];
+addEventListener('keydown', e => {
+  if (GAME_KEYS.includes(e.code)) e.preventDefault();
+  keys.add(e.code);
+  if (e.repeat) return;
+  if (e.code === 'KeyR' && state === 'ride') respawn();
+  if (e.code === 'KeyC') camFar = !camFar;
+  if (e.code === 'KeyT') { showTricks = !showTricks; toast(showTricks ? 'Trick names on' : 'Trick names off'); }
+  if (e.code === 'KeyM') { muted = !muted; toast(muted ? 'Sound off' : 'Sound on'); }
+  if (e.code === 'Escape' || e.code === 'KeyP') togglePause();
+  if ((e.code === 'Enter' || e.code === 'Space') && state !== 'ride') start();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); if (state === 'ride') togglePause(); });
+
+function readInput() {
+  if (sim.input) return sim.input;
+  const k = c => keys.has(c);
+  const inp = {
+    steer: (k('ArrowLeft') || k('KeyA') ? 1 : 0) - (k('ArrowRight') || k('KeyD') ? 1 : 0),
+    up: k('ArrowUp') || k('KeyW'), brake: k('ArrowDown') || k('KeyS'),
+    jump: k('Space') || k('KeyK'), grab: k('ShiftLeft') || k('ShiftRight') || k('KeyJ'),
+  };
+  const pad = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
+  if (pad) {
+    const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0, btn = i => pad.buttons[i]?.pressed;
+    if (Math.abs(ax) > 0.2) inp.steer = -ax;
+    inp.up ||= ay < -0.5 || btn(7); inp.brake ||= ay > 0.5 || btn(6);
+    inp.jump ||= btn(0); inp.grab ||= btn(2) || btn(5);
+    if (btn(9) && state !== 'ride') start();
+    if (btn(3) && state === 'ride' && !padY) respawn();
+    padY = btn(3);
+  }
+  return inp;
+}
+let padY = false;
+
+// ---------------------------------------------------------------- effects: tracks and spray
+const TRACK_MAX = 5000;
+const trackGeo = new THREE.BufferGeometry();
+trackGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRACK_MAX * 4 * 3), 3));
+{
+  const idx = new Uint32Array(TRACK_MAX * 6);
+  for (let i = 0; i < TRACK_MAX; i++) idx.set([i * 4, i * 4 + 2, i * 4 + 1, i * 4 + 1, i * 4 + 2, i * 4 + 3], i * 6);
+  trackGeo.setIndex(new THREE.BufferAttribute(idx, 1));
+}
+const tracks = new THREE.Mesh(trackGeo, new THREE.MeshLambertMaterial({ color: 0xa9b8cc, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+tracks.frustumCulled = false; tracks.receiveShadow = true;
+scene.add(tracks);
+let trackHead = 0, lastTrack = null;
+
+function addTrack(a, b, w) {
+  const P = trackGeo.attributes.position, i = trackHead % TRACK_MAX;
+  const d = new THREE.Vector3().subVectors(b, a); d.y = 0;
+  if (d.lengthSq() < 1e-4) return;
+  d.normalize();
+  const sx = d.z * w, sz = -d.x * w;
+  const put = (k, p, s) => P.setXYZ(i * 4 + k, p.x + sx * s, ground(p.x + sx * s, p.z + sz * s) + 0.025, p.z + sz * s);
+  put(0, a, 1); put(1, a, -1); put(2, b, 1); put(3, b, -1);
+  P.needsUpdate = true; trackHead++;
+}
+
+const SPRAY = 900;
+const sprayGeo = new THREE.BufferGeometry();
+const sprayPos = new Float32Array(SPRAY * 3).fill(-9999), sprayVel = new Float32Array(SPRAY * 3), sprayLife = new Float32Array(SPRAY);
+sprayGeo.setAttribute('position', new THREE.BufferAttribute(sprayPos, 3));
+const dot = document.createElement('canvas'); dot.width = dot.height = 64;
+{ const g = dot.getContext('2d'), r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); }
+const spray = new THREE.Points(sprayGeo, new THREE.PointsMaterial({ size: 0.32, map: new THREE.CanvasTexture(dot), transparent: true, depthWrite: false, color: 0xf6f9ff, opacity: 0.9 }));
+spray.frustumCulled = false; scene.add(spray);
+let sprayHead = 0;
+function emit(p, v, n, spread = 1.2) {
+  for (let k = 0; k < n; k++) {
+    const i = sprayHead++ % SPRAY;
+    sprayPos.set([p.x + (Math.random() - 0.5) * 0.3, p.y + 0.05, p.z + (Math.random() - 0.5) * 0.3], i * 3);
+    sprayVel.set([v.x + (Math.random() - 0.5) * spread, v.y + Math.random() * spread, v.z + (Math.random() - 0.5) * spread], i * 3);
+    sprayLife[i] = 0.5 + Math.random() * 0.5;
+  }
+}
+function updateSpray(dt) {
+  for (let i = 0; i < SPRAY; i++) {
+    if (sprayLife[i] <= 0) continue;
+    sprayLife[i] -= dt;
+    if (sprayLife[i] <= 0) { sprayPos[i * 3 + 1] = -9999; continue; }
+    sprayVel[i * 3 + 1] -= 7 * dt;
+    for (let a = 0; a < 3; a++) { sprayVel[i * 3 + a] *= 1 - 1.8 * dt; sprayPos[i * 3 + a] += sprayVel[i * 3 + a] * dt; }
+  }
+  sprayGeo.attributes.position.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------- sound: wind and edge noise, made on the fly
+let audio = null, muted = false;
+function initAudio() {
+  if (audio) return;
+  try {
+    const ctx = new AudioContext(), len = ctx.sampleRate * 2, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) { last = last * 0.97 + (Math.random() * 2 - 1) * 0.03; d[i] = last * 6 + (Math.random() * 2 - 1) * 0.15; }
+    const chain = (type, f, q) => {
+      const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true;
+      const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+      const g = ctx.createGain(); g.gain.value = 0;
+      s.connect(fl).connect(g).connect(ctx.destination); s.start();
+      return { g, fl };
+    };
+    audio = { ctx, wind: chain('bandpass', 500, 0.6), edge: chain('highpass', 2400, 0.7) };
+  } catch (e) { audio = null; }
+}
+function updateAudio(sk) {
+  if (!audio) return;
+  const t = audio.ctx.currentTime, sp = sk.speed, on = muted || state !== 'ride' ? 0 : 1;
+  audio.wind.g.gain.setTargetAtTime(on * clamp(sp / 30, 0, 1) ** 1.5 * 0.5, t, 0.15);
+  audio.wind.fl.frequency.setTargetAtTime(350 + sp * 22, t, 0.2);
+  const scrape = sk.mode === 'ground' ? clamp(sk.slip * 1.5 + sk.p.brake + Math.abs(sk.p.lean) * 0.25, 0, 1) * clamp(sp / 10, 0, 1) : 0;
+  audio.edge.g.gain.setTargetAtTime(on * scrape * 0.22, t, 0.06);
+}
+
+// ---------------------------------------------------------------- HUD
+let showTricks = true;
+let toastTimer = 0;
+function toast(text, sub = '', ms = 1600) {
+  const el = $('callout');
+  el.querySelector('b').textContent = text;
+  el.querySelector('small').textContent = sub;
+  el.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), ms);
+}
+function trickName(e) {
+  const parts = [];
+  if (e.flips) parts.push((Math.abs(e.flips) > 1 ? 'Double ' : '') + (e.flips > 0 ? 'frontflip' : 'backflip'));
+  if (e.spin >= 180) parts.push(String(e.spin));
+  if (e.grabs.length) parts.push(e.grabs.join(' + ').toLowerCase() + ' grab');
+  if (!parts.length) return e.air > 1.1 ? 'Big air' : null;
+  let s = parts.join(' · ');
+  if (e.switch) s += ', landed switch';
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+// ---------------------------------------------------------------- game state
+let skier = null, state = 'loading', camFar = false;
+const camDir = new THREE.Vector3(0, 0, 1), camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
+
+function respawn() {
+  const z = START_Z;
+  skier.reset(runCenter(z), z);
+  lastTrack = null;
+  snapCamera();
+}
+function snapCamera() {
+  camDir.copy(skier.forward);
+  camPos.copy(skier.pos).addScaledVector(camDir, -7).add(new THREE.Vector3(0, 3, 0));
+  camLook.copy(skier.pos);
+}
+function start() {
+  if (state === 'loading') return;
+  initAudio(); audio?.ctx.resume?.();
+  $('intro').hidden = true; $('pause').hidden = true;
+  state = 'ride'; last = performance.now();
+}
+function togglePause() {
+  if (state === 'ride') { state = 'paused'; $('pause').hidden = false; }
+  else if (state === 'paused') start();
+}
+$('go').addEventListener('click', start);
+$('resume').addEventListener('click', start);
+
+import('../models/skier-model.js').then(({ default: b64 }) => {
+  $('loadbar').style.width = '70%';
+  const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  new GLTFLoader().parse(bin.buffer, '', g => {
+    skier = new Skier(g.scene);
+    scene.add(skier.obj);
+    respawn();
+    state = 'ready';
+    $('go').disabled = false; $('go').textContent = 'Drop in';
+    $('loadbar').style.width = '100%';
+  }, err => { $('go').textContent = 'Could not load the skier'; console.error(err); });
+}).catch(err => { $('go').textContent = 'Could not load the skier'; console.error(err); });
+
+// ---------------------------------------------------------------- loop
+let last = performance.now(), acc = 0, liftT = 0;
+const STEP = 1 / 120;
+
+// window.__sim lets an automated test run the game faster than a slow machine can draw it
+const sim = (window.__sim = { mult: 1, fixed: 0 });
+window.__game = { get skier() { return skier; }, camera, ...debug, tick: dt => tick(dt) };
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!skier) { renderer.render(scene, camera); return; }
+  if (sim.fixed) dt = sim.fixed;
+  for (let k = 0; k < sim.mult; k++) tick(k === sim.mult - 1 ? dt : dt);
+  renderer.render(scene, camera);
+}
+
+function tick(dt) {
+  const riding = state === 'ride';
+  const inp = riding ? readInput() : { steer: 0, up: false, brake: false, jump: false, grab: false };
+  if (!riding && state !== 'ready') dt = 0;
+  if (state === 'ready') { dt = 0; }
+
+  acc += dt;
+  while (acc >= STEP) { skier.step(STEP, inp); acc -= STEP; }
+  skier.animate(Math.max(dt, 1 / 240), inp);
+
+  // events from the physics
+  for (const e of skier.events.splice(0)) {
+    if (e.type === 'land') {
+      const [a, b, f] = skier.skiPoints();
+      emit(a, new THREE.Vector3(0, 1.5, 0), Math.min(60, 10 + e.impact * 5), 2.5);
+      const name = trickName(e);
+      if (name && showTricks) toast(name, e.air > 0.5 ? `${e.air.toFixed(1)} s in the air` : '');
+    }
+    if (e.type === 'crash') toast(e.reason === 'Tree' ? 'Tree.' : 'Wipeout', e.reason === 'Tree' ? '' : e.reason, 2000);
+  }
+
+  // tracks + spray while on snow
+  if (skier.mode === 'ground' && dt > 0) {
+    const [a, b, f, s] = skier.skiPoints();
+    const skid = skier.p.brake > 0.3 || skier.slip > 0.35;
+    if (!lastTrack) lastTrack = [a, b];
+    if (a.distanceTo(lastTrack[0]) > 0.5) {
+      if (a.distanceTo(lastTrack[0]) < 4) { addTrack(lastTrack[0], a, skid ? 0.35 : 0.045); if (!skid) addTrack(lastTrack[1], b, 0.045); }
+      lastTrack = [a, b];
+    }
+    const sp = skier.speed;
+    const amount = (skier.p.brake * 2.5 + skier.slip * 2 + Math.abs(skier.p.lean) * 0.6) * Math.min(1, sp / 8);
+    if (Math.random() < amount * dt * 40) {
+      const tail = a.clone().addScaledVector(f, -0.5);
+      const side = Math.sign(skier.p.brakeYaw || skier.p.lean || 1);
+      const v = new THREE.Vector3().copy(skier.vel).multiplyScalar(0.35).addScaledVector(s, -side * (1 + skier.p.brake * 3));
+      v.y += 1.2 + skier.p.brake * 1.5;
+      emit(tail, v, 1 + Math.floor(amount * 3));
+    }
+  } else lastTrack = null;
+  updateSpray(dt);
+
+  // bottom of the run: ride the lift back up
+  if (riding && skier.pos.z > END_Z && liftT === 0) {
+    liftT = 1; $('fade').classList.add('on');
+    setTimeout(() => { respawn(); $('fade').classList.remove('on'); toast('Back at the top'); liftT = 0; }, 900);
+  }
+
+  // camera: chase behind the direction of travel, keep above the snow
+  const sp = skier.speed;
+  const travel = new THREE.Vector3(skier.vel.x, 0, skier.vel.z);
+  const want = sp > 2.5 && skier.mode !== 'crash' ? travel.normalize() : skier.mode === 'air' ? camDir.clone() : skier.forward;
+  camDir.lerp(want, 1 - Math.exp(-(skier.mode === 'air' ? 0.6 : 3.5) * dt)).normalize();
+  const dist = (camFar ? 12 : 4.6) + sp * 0.035, height = (camFar ? 5 : 1.8) + sp * 0.015;
+  const target = skier.pos.clone().addScaledVector(camDir, -dist); target.y = skier.pos.y + height;
+  const g = ground(target.x, target.z) + 1.3;
+  if (target.y < g) target.y = g;
+  camPos.lerp(target, 1 - Math.exp(-11 * dt));
+  if (state === 'ready') camPos.copy(target);
+  const look = skier.pos.clone().addScaledVector(camDir, 3.5); look.y += 0.9;
+  camLook.lerp(look, 1 - Math.exp(-10 * dt));
+  if (state === 'ready') camLook.copy(look);
+  camera.position.copy(camPos); camera.lookAt(camLook);
+  if (sim.orbit) {   // test view: circle the skier at a fixed distance
+    const a = sim.orbit, c = skier.pos;
+    camera.position.set(c.x + Math.sin(a) * 3.2, c.y + 1.1, c.z + Math.cos(a) * 3.2); camera.lookAt(c.x, c.y + 0.8, c.z);
+  }
+  camera.fov = 60 + clamp(sp - 8, 0, 30) * 0.45; camera.updateProjectionMatrix();
+
+  sun.position.copy(skier.pos).addScaledVector(SUN_DIR, 150);
+  sun.target.position.copy(skier.pos);
+  sky.position.copy(camera.position);
+
+  // HUD
+  $('speed').textContent = Math.round(sp * 3.6);
+  $('bar').style.width = clamp((1 - (skier.pos.z - START_Z) / (END_Z - START_Z)) * 100, 0, 100) + '%';
+  $('alt').textContent = Math.round(skier.pos.y - ground(runCenter(END_Z), END_Z) + 10);
+  updateAudio(skier);
+}
+requestAnimationFrame(frame);
