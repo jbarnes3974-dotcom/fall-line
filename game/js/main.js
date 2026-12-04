@@ -284,7 +284,7 @@ function start() {
   state = 'ride'; last = performance.now(); document.body.classList.add('riding');
 }
 function togglePause() {
-  if (state === 'ride') { state = 'paused'; renderChallenges(); $('pause').hidden = false; document.body.classList.remove('riding'); }
+  if (state === 'ride') { state = 'paused'; renderChallenges(); drawTrailMap(); $('pause').hidden = false; document.body.classList.remove('riding'); }
   else if (state === 'paused') start();
 }
 if (CB) {   // intro card for the real mountain
@@ -540,6 +540,51 @@ function cbLifts(dt) {
 }
 const DIFF_NAME = ['', 'Easier', 'More difficult', 'Most difficult', 'Expert', 'Extreme terrain'];
 const DIFF_ICON = ['', '<i class="dg"></i>', '<i class="db"></i>', '<i class="dk"></i>', '<i class="dk"></i><i class="dk"></i>', '<i class="dk"></i><i class="dk"></i>'];
+// the trail map in the pause menu: shaded relief, forest, trails by difficulty, lifts, and you
+let mapBase = null;
+function drawTrailMap() {
+  const cv = $('tmap'); if (!cv || !CB) return;
+  const d = CB.d, W = cv.width = 760, H = cv.height = Math.round(760 * d.nz / d.nx), k = W / ((d.nx - 1) * d.cell);
+  const g = cv.getContext('2d');
+  if (!mapBase) {
+    mapBase = document.createElement('canvas'); mapBase.width = d.nx; mapBase.height = d.nz;
+    const mg = mapBase.getContext('2d'), img = mg.createImageData(d.nx, d.nz);
+    for (let j = 0; j < d.nz; j++) for (let i = 0; i < d.nx; i++) {
+      const id = j * d.nx + i, h = CB.H, at = (a, b) => h[Math.min(d.nz - 1, Math.max(0, b)) * d.nx + Math.min(d.nx - 1, Math.max(0, a))];
+      const gx = (at(i + 1, j) - at(i - 1, j)) / 16, gz = (at(i, j + 1) - at(i, j - 1)) / 16;
+      let sh = 0.78 + (gx * 0.55 + gz * 0.45) * 0.9;   // light from the north-west, like a printed map
+      sh = Math.max(0.45, Math.min(1.05, sh));
+      let r = 239 * sh, gg = 233 * sh, b = 222 * sh;   // cream paper
+      if (CB.forest[id]) { r = r * 0.62; gg = gg * 0.74; b = b * 0.62; }
+      img.data.set([r, gg, b, 255], id * 4);
+    }
+    mg.putImageData(img, 0, 0);
+  }
+  g.imageSmoothingEnabled = true; g.drawImage(mapBase, 0, 0, W, H);
+  const P = (x, z) => [(x - d.x0) * k, (z - d.z0) * k];
+  const col = { 1: '#2f9a55', 2: '#2f5fa8', 3: '#1b1b1b', 4: '#1b1b1b', 5: '#b4442a' };
+  for (const pi of CB.meta.pistes) {
+    g.strokeStyle = col[pi.d] || '#2f5fa8'; g.fillStyle = g.strokeStyle; g.globalAlpha = pi.area ? 0.22 : 0.85;
+    g.lineWidth = pi.groomed ? 2.2 : 1.4; g.setLineDash(pi.groomed ? [] : [4, 3]);
+    g.beginPath(); pi.p.forEach(([x, z], i) => { const [a, b] = P(x, z); i ? g.lineTo(a, b) : g.moveTo(a, b); });
+    pi.area ? g.fill() : g.stroke();
+  }
+  g.globalAlpha = 1; g.setLineDash([]);
+  g.font = '600 11px Barlow, sans-serif'; g.textAlign = 'left';
+  for (const l of cbs.lifts) {
+    const [a, b] = P(l.L.bot.x, l.L.bot.z), [c, e] = P(l.L.top.x, l.L.top.z);
+    g.strokeStyle = '#b4442a'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(a, b); g.lineTo(c, e); g.stroke();
+    g.fillStyle = '#b4442a'; for (const [x, y] of [[a, b], [c, e]]) { g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); }
+    const label = l.L.name.replace(/ Express$/, ''), mx = (a + c) / 2, my = (b + e) / 2;
+    g.fillStyle = 'rgba(239,228,204,.85)'; const tw = g.measureText(label).width; g.fillRect(mx + 4, my - 8, tw + 6, 15);
+    g.fillStyle = '#7a2a18'; g.fillText(label, mx + 7, my + 3);
+  }
+  // you are here
+  const [px, py] = P(skier.pos.x, skier.pos.z);
+  g.fillStyle = '#d9971f'; g.strokeStyle = '#1f2c45'; g.lineWidth = 2.5;
+  g.beginPath(); g.arc(px, py, 7, 0, 7); g.fill(); g.stroke();
+  g.fillStyle = '#1f2c45'; g.font = '900 14px "Big Shoulders Display", Impact, sans-serif'; g.fillText('YOU', px + 10, py + 5);
+}
 function cbHud(dt) {
   if ((cbHudT -= dt) > 0 && dt > 0) return;
   cbHudT = 0.25;
