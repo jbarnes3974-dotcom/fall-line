@@ -44,11 +44,12 @@ button:disabled{background:#8b8f99;cursor:progress}
 #hint{position:fixed;right:max(2.5vw,14px);bottom:max(2.5vw,14px);color:#fff;font-size:13px;text-shadow:0 1px 6px rgba(15,22,38,.5);text-align:right;pointer-events:none}
 #callout{position:fixed;left:50%;top:13vh;transform:translate(-50%,-8px);text-align:center;opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;color:#fff;text-shadow:0 2px 14px rgba(15,22,38,.45);width:min(92vw,900px)}
 #callout.on{opacity:1;transform:translate(-50%,0)}
+#callout.pop b{animation:pop .35s cubic-bezier(.2,1.6,.4,1)}@keyframes pop{0%{transform:scale(.7)}100%{transform:scale(1)}}
 #callout b{display:block;font:900 clamp(34px,6vw,58px)/1 "Big Shoulders Display",Impact,sans-serif;text-wrap:balance}
 #callout small{font-size:16px}
 #fade{position:fixed;inset:0;background:#f4f7fb;opacity:0;transition:opacity .8s;pointer-events:none}#fade.on{opacity:1}
 @media(max-width:600px){#intro,#pause{align-items:flex-end;background:linear-gradient(0deg,rgba(31,44,69,.6),rgba(31,44,69,0))}#hint{display:none}#hud .big{font-size:48px}}
-@media(prefers-reduced-motion:reduce){#callout,#fade{transition:none}}
+@media(prefers-reduced-motion:reduce){#callout,#fade{transition:none}#callout.pop b{animation:none}}
 </style>
 </head>
 <body>
@@ -68,8 +69,10 @@ button:disabled{background:#8b8f99;cursor:progress}
         <dt><kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd></dt><dd>Carve left and right</dd>
         <dt><kbd>W</kbd> or <kbd>↑</kbd></dt><dd>Tuck for speed (skate when slow)</dd>
         <dt><kbd>S</kbd> or <kbd>↓</kbd></dt><dd>Hockey stop and slow down</dd>
-        <dt><kbd>Space</kbd></dt><dd>Hold to load, let go to jump</dd>
-        <dt>In the air</dt><dd>Left/right spin, up/down flip, <kbd>Shift</kbd> grab</dd>
+        <dt><kbd>Space</kbd></dt><dd>Hold to load, let go to pop</dd>
+        <dt>Spins</dt><dd>Hold left or right as you leave the jump</dd>
+        <dt>Flips</dt><dd>Hold <kbd>Space</kbd> up a kicker, then hold up or down as you pop off the lip</dd>
+        <dt>In the air</dt><dd><kbd>Shift</kbd> grab (rotate faster), hold the other way to slow down</dd>
       </dl>
       <div class="load"><div id="loadbar"></div></div>
       <button id="go" disabled>Loading the skier…</button>

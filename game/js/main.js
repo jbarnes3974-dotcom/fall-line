@@ -154,8 +154,20 @@ function initAudio() {
       s.connect(fl).connect(g).connect(ctx.destination); s.start();
       return { g, fl };
     };
-    audio = { ctx, wind: chain('bandpass', 500, 0.6), edge: chain('highpass', 2400, 0.7) };
+    audio = { ctx, buf, wind: chain('bandpass', 500, 0.6), edge: chain('highpass', 2400, 0.7) };
   } catch (e) { audio = null; }
+}
+function thump(strength) {   // landing: a low thud plus a short snow crunch
+  if (!audio || muted) return;
+  const { ctx } = audio, t = ctx.currentTime;
+  const o = ctx.createOscillator(), og = ctx.createGain();
+  o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.18);
+  og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.5 * strength + 0.05, t + 0.01); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+  o.connect(og).connect(ctx.destination); o.start(t); o.stop(t + 0.3);
+  const n = ctx.createBufferSource(); n.buffer = audio.buf;
+  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 0.8;
+  const ng = ctx.createGain(); ng.gain.setValueAtTime(0.35 * strength + 0.05, t); ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+  n.connect(f).connect(ng).connect(ctx.destination); n.start(t, Math.random()); n.stop(t + 0.25);
 }
 function updateAudio(sk) {
   if (!audio) return;
@@ -173,8 +185,8 @@ function toast(text, sub = '', ms = 1600) {
   const el = $('callout');
   el.querySelector('b').textContent = text;
   el.querySelector('small').textContent = sub;
-  el.classList.add('on');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), ms);
+  el.classList.remove('pop'); void el.offsetWidth; el.classList.add('on', 'pop');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on', 'pop'), ms);
 }
 function trickName(e) {
   const parts = [];
@@ -229,7 +241,7 @@ import('../models/skier-model.js').then(({ default: b64 }) => {
 }).catch(err => { $('go').textContent = 'Could not load the skier'; console.error(err); });
 
 // ---------------------------------------------------------------- loop
-let last = performance.now(), acc = 0, liftT = 0;
+let last = performance.now(), acc = 0, liftT = 0, shake = 0, dip = 0, slowmo = 0;
 const STEP = 1 / 120;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
@@ -251,6 +263,7 @@ function tick(dt) {
   if (!riding && state !== 'ready') dt = 0;
   if (state === 'ready') { dt = 0; }
 
+  if (slowmo > 0) { slowmo -= dt; dt *= 0.35; }
   acc += dt;
   while (acc >= STEP) { skier.step(STEP, inp); acc -= STEP; }
   skier.animate(Math.max(dt, 1 / 240), inp);
@@ -258,12 +271,22 @@ function tick(dt) {
   // events from the physics
   for (const e of skier.events.splice(0)) {
     if (e.type === 'land') {
-      const [a, b, f] = skier.skiPoints();
-      emit(a, new THREE.Vector3(0, 1.5, 0), Math.min(60, 10 + e.impact * 5), 2.5);
+      const [a, b, f, s] = skier.skiPoints();
+      const k = Math.min(1, e.impact / 10);
+      // snow bursts out sideways from both skis
+      for (const [p, side] of [[a, 1], [b, -1]]) {
+        for (let i = 0; i < 3; i++) emit(p, new THREE.Vector3().copy(skier.vel).multiplyScalar(0.3).addScaledVector(s, side * (2 + 3 * k)).setY(1.5 + 2.5 * k), Math.round(8 + 18 * k), 1.6);
+      }
+      shake = Math.max(shake, 0.25 + 0.75 * k); dip = 0.25 + 0.5 * k;
+      thump(0.3 + 0.7 * k);
       const name = trickName(e);
-      if (name && showTricks) toast(name, e.air > 0.5 ? `${e.air.toFixed(1)} s in the air` : '');
+      const label = e.quality === 'clean' ? 'Stomped it' : e.quality === 'sketchy' ? 'Sketchy landing' : '';
+      if (e.air > 0.45 && (name || label) && showTricks) {
+        toast(name || label, [name ? label : '', `${e.air.toFixed(1)} s in the air`].filter(Boolean).join(' · '));
+      }
+      if (name && e.quality === 'clean') slowmo = 0.22;   // a beat of slow motion on a clean trick
     }
-    if (e.type === 'crash') toast(e.reason === 'Tree' ? 'Tree.' : 'Wipeout', e.reason === 'Tree' ? '' : e.reason, 2000);
+    if (e.type === 'crash') { shake = 0.8; thump(0.8); toast(e.reason === 'Tree' ? 'Tree.' : 'Wipeout', 'Press any key to get up', 1300); }
   }
 
   // tracks + spray while on snow
@@ -308,6 +331,10 @@ function tick(dt) {
   camLook.lerp(look, 1 - Math.exp(-10 * dt));
   if (state === 'ready') camLook.copy(look);
   camera.position.copy(camPos); camera.lookAt(camLook);
+  // landing jolt: the camera drops with the skier and shakes for a moment
+  dip = Math.max(0, dip - dt * 2.2); shake *= Math.exp(-7 * dt);
+  camera.position.y -= Math.sin(Math.min(1, dip) * Math.PI) * 0.35;
+  if (shake > 0.01) { camera.position.x += (Math.random() - 0.5) * shake * 0.18; camera.position.y += (Math.random() - 0.5) * shake * 0.18; }
   if (sim.orbit) {   // test view: circle the skier at a fixed distance
     const a = sim.orbit, c = skier.pos;
     camera.position.set(c.x + Math.sin(a) * 3.2, c.y + 1.1, c.z + Math.cos(a) * 3.2); camera.lookAt(c.x, c.y + 0.8, c.z);

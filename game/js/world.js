@@ -103,6 +103,7 @@ function kickerAt(x, z) {
   }
   return best;
 }
+export const onKicker = (x, z) => !!kickerAt(x, z);
 export function ground(x, z) {
   const k = kickerAt(x, z);
   return terrainHeight(x, z) + (k ? kickerProfile(k[0], k[1]) : 0);
