@@ -71,7 +71,7 @@ body:not(.riding) #hud,body:not(.riding) #hint,body:not(.riding) #tally{visibili
 #note{position:fixed;left:50%;bottom:max(3vw,16px);transform:translate(-50%,20px);background:var(--cream);color:var(--navy);font-weight:600;font-size:15px;padding:8px 16px;border-radius:4px;border-left:6px solid var(--mustard);box-shadow:0 8px 24px rgba(15,22,38,.3);opacity:0;transition:opacity .3s,transform .3s;pointer-events:none;max-width:92vw}#note.on{opacity:1;transform:translate(-50%,0)}
 .drop{display:flex;align-items:center;gap:6px;margin-top:12px;flex-wrap:wrap}.drop span{font-size:14px;font-weight:600;margin-right:4px}.drop button{width:auto;flex:1;min-height:38px;font-size:18px;background:var(--navy);padding:0 8px}.drop button:hover:not(:disabled){background:#2d3f63}.drop span{min-width:76px}.wx button{background:#c9bfa6;color:var(--navy)}.wx button:hover:not(:disabled){background:#b9ae93}.wx button[aria-pressed=true]{background:var(--mustard)}
 .cb .drop:not(.wx) button{flex:1 1 28%;font-size:16px;min-height:34px}.cb .drop:not(.wx) span{flex-basis:100%}
-#tmap{display:none;width:100%;margin-top:14px;border-radius:4px;border:2px solid var(--navy)}.cb #tmap{display:block}.cb .card{width:min(520px,100%)}
+.credit{display:none;font-size:10.5px;line-height:1.35;color:#7a8192;margin:6px 0 0}.cb .credit{display:block}#tmap{display:none;width:100%;margin-top:14px;border-radius:4px;border:2px solid var(--navy)}.cb #tmap{display:block}.cb .card{width:min(520px,100%)}
 .chal h2{font:900 24px/1 "Big Shoulders Display",Impact,sans-serif;margin:18px 0 8px;display:flex;justify-content:space-between}
 .chal ul{list-style:none;margin:0;padding:0;font-size:14px}.chal li{padding:3px 0 3px 26px;position:relative;color:#5b6478}.chal li::before{content:"";position:absolute;left:2px;top:7px;width:13px;height:13px;border:2px solid #9aa1b0;border-radius:3px}
 .chal li.done{color:var(--navy)}.chal li.done::before{background:var(--mustard);border-color:var(--mustard)}.chal li.done::after{content:"";position:absolute;left:7px;top:8px;width:4px;height:9px;border:solid var(--navy);border-width:0 2px 2px 0;transform:rotate(45deg)}
@@ -137,6 +137,7 @@ body:not(.riding) #hud,body:not(.riding) #hint,body:not(.riding) #tally{visibili
           <dt>Keys</dt><dd><kbd>R</kbd> back to the top · <kbd>C</kbd> camera · <kbd>Esc</kbd> pause, drop-in spots and challenges. A controller works too</dd>
         </dl>
         <p class="sub">The park is about a quarter of the way down: small jumps on the left, medium on the right, rails and a large jump in the middle. Below it on the left is a mogul field, then a timed giant slalom course, and off either side of the run is deep, slow powder. Speed matters: too slow and you land on the table, too fast and you fly past the landing.</p>
+        <p class="credit" id="credit1"></p>
       </details>
     </div>
   </div>
@@ -148,6 +149,7 @@ body:not(.riding) #hud,body:not(.riding) #hint,body:not(.riding) #tally{visibili
       <div class="drop wx"><span>Weather</span><button data-w="bluebird">Bluebird</button><button data-w="lateday">Late day</button><button data-w="snowing">Snowing</button></div>
       <div class="drop"><span>Drop in at</span><button data-z="top">Top</button><button data-z="park">Park</button><button data-z="moguls">Moguls</button><button data-z="gates">Gates</button></div>
       <canvas id="tmap" aria-label="Trail map of Crested Butte with your position"></canvas>
+      <p class="credit" id="credit2"></p>
       <p id="day"></p>
       <div class="chal"><h2>Challenges <span id="chalCount"></span></h2><ul id="chal"></ul>
       <p>Giant slalom best: <b id="gsBest"></b>. The gates are below the moguls; ski through the START banner to run them. Your best clean run comes back as a blue ghost to race, with splits at every gate.</p></div></div></div>

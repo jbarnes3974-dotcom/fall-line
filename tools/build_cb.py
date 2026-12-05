@@ -321,6 +321,6 @@ meta = {'name': RNAME, 'origin': [lat0, lon0], 'detail': {'x0': X0, 'z0': Z0, 'n
         'offsets': {'height': offs[0], 'piste': offs[1], 'forest': offs[2], 'back': offs[3], 'backForest': offs[4]},
         'pistes': piste_out, 'lifts': lift_out, 'buildings': build_out,
         'parks': [{'name': t.get('name') or 'Terrain park', 'p': [[round(x, 1), round(z, 1)] for x, z in [local(nodes[i][0], nodes[i][1]) for i in r[:-1]]]} for t, r in parks],
-        'credits': 'Elevation: USGS 3DEP via AWS Terrain Tiles. Trails, lifts, forest and buildings: © OpenStreetMap contributors (ODbL).'}
+        'credits': 'Elevation: USGS 3DEP via AWS Terrain Tiles. Trails, lifts and buildings: © OpenStreetMap contributors (ODbL). Tree cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (CC BY 4.0) and OpenStreetMap.'}
 json.dump(meta, open(os.path.join(OUT, RID + '.json'), 'w'), separators=(',', ':'))
 print('wrote', o, 'bytes of rasters,', len(piste_out), 'pistes,', len(lift_out), 'lifts')

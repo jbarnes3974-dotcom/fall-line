@@ -304,6 +304,7 @@ if (CB) {   // intro card for the real mountain
   $('introTag').textContent = RESORT.where + ': the real terrain, trails and lifts. To ride a lift, stop beside it at the bottom.';
   document.querySelector('#intro .sub').textContent = `Terrain is from USGS elevation data, and trails, lifts and forest are from OpenStreetMap. You start at the top of ${cbs.lifts[cbLift].L.name}. Ski to the bottom of any lift and stop beside it to ride up. Esc opens the trail map and lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. ${RESORT.parks}`;
   document.querySelector('#intro .more summary').textContent = 'Tricks, lifts and more';
+  $('credit1').textContent = $('credit2').textContent = CB.meta.credits;
   document.title = `Fall Line: ${RESORT.name} (beta)`; $('tmap').setAttribute('aria-label', `Trail map of ${RESORT.name} with your position`);
 }
 $(CB ? (RESORT.id === 'cb' ? 'mapCB' : 'mapAspen') : 'mapPractice').classList.add('on');
