@@ -264,6 +264,11 @@ const camDir = new THREE.Vector3(0, 0, 1), camPos = new THREE.Vector3(), camLook
 
 // on Crested Butte you start (and press R to return) at the top of the last lift you rode
 const newRun = () => ({ vert: 0, dist: 0, top: 0, t: 0, lastY: null });
+// every named trail you've skied (at least 150 m of it) and every lift you've ridden, kept between visits
+const CB_TRAILS = CB ? [...new Set(CB.meta.pistes.filter(p => p.name).map(p => p.name))] : [];
+const cbDone = (() => { try { const o = JSON.parse(localStorage.getItem('fall-line-cb') || '{}'); return { trails: new Set(o.trails || []), lifts: new Set(o.lifts || []) }; } catch (e) { return { trails: new Set(), lifts: new Set() }; } })();
+const saveDone = () => { try { localStorage.setItem('fall-line-cb', JSON.stringify({ trails: [...cbDone.trails], lifts: [...cbDone.lifts] })); } catch (e) {} };
+const trailMetres = new Map();
 let cbRun = newRun(), cbDay = { runs: 0, vert: 0, dist: 0, top: 0 };
 let cbLift = CB ? Math.max(0, cbs.lifts.findIndex(l => /silver queen/i.test(l.L.name))) : 0;
 function respawn(z = START_Z, dx = 0) {
@@ -421,7 +426,7 @@ function tick(dt) {
     }
     if (e.type === 'grind') { sound.clack(e.feature === 'rail'); rumble(0.1, 0.5, 80); if (showTricks) toast(e.name, 'on the ' + e.feature + ' · balance with ← →', 900); }
     if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; sound.crash(); rumble(1, 0.8, 350); const hit = ['Tree', 'Lift tower', 'Rock', 'Banner post', 'Sign', 'Building'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
-    challenges.event(e, { chain, runScore });
+    if (!CB) challenges.event(e, { chain, runScore });
   }
 
   // tracks + spray while on snow
@@ -441,7 +446,7 @@ function tick(dt) {
   } else lastTrack = null;
   updateSpray(dt);
 
-  if (riding && dt > 0) challenges.frame(skier, dt);
+  if (!CB && riding && dt > 0) challenges.frame(skier, dt);
   // gate course timing (the HUD line hides a few seconds after the finish)
   if (dt > 0 && course) {
     for (const e of course.update(dt, skier)) {
@@ -534,7 +539,7 @@ function endRun() {   // called when you get on a lift: sum up the run you just 
   note(`Run ${cbDay.runs}: ${Math.round(r.vert * 3.281).toLocaleString()} vertical ft · ${(r.dist / 1609).toFixed(1)} mi · top ${Math.round(r.top * 2.237)} mph · ${m}:${s}`);
 }
 function dayText() {
-  return cbDay.runs ? `Today: ${cbDay.runs} run${cbDay.runs > 1 ? 's' : ''}, ${Math.round(cbDay.vert * 3.281).toLocaleString()} vertical ft, ${(cbDay.dist / 1609).toFixed(1)} mi, top speed ${Math.round(cbDay.top * 2.237)} mph.` : 'Ski down to any lift and ride it: your runs are tallied here.';
+  return `Trails skied: ${cbDone.trails.size} of ${CB_TRAILS.length}. Lifts ridden: ${cbDone.lifts.size} of ${cbs.lifts.length}. ` + (cbDay.runs ? `Today: ${cbDay.runs} run${cbDay.runs > 1 ? 's' : ''}, ${Math.round(cbDay.vert * 3.281).toLocaleString()} vertical ft, ${(cbDay.dist / 1609).toFixed(1)} mi, top speed ${Math.round(cbDay.top * 2.237)} mph.` : 'Ski down to any lift and ride it: your runs are tallied here.');
 }
 function cbLifts(dt) {
   if (chair) return;
@@ -574,6 +579,7 @@ let chair = null;
 const _seat = new THREE.Vector3(), _hip = new THREE.Vector3(), _cq = new THREE.Quaternion();
 function boardChair(near) {
   endRun();
+  if (!cbDone.lifts.has(cbs.lifts[near].L.name)) { cbDone.lifts.add(cbs.lifts[near].L.name); saveDone(); }
   const l = cbs.lifts[near], loop = 2 * l.length;
   // the next chair to come round the bullwheel: move the lift on so it's right here
   let best = 0, wait = 1e9;
@@ -687,6 +693,11 @@ function cbHud(dt) {
   cbHudT = 0.25;
   cbLiftDist = CB.liftDist(skier.pos.x, skier.pos.z);
   const t = CB.trailAt(skier.pos.x, skier.pos.z), ft = Math.round((skier.pos.y + CB.d.hmin) * 3.281);
+  if (t && t.name && dt > 0 && skier.mode !== 'crash' && skier.speed > 2 && !cbDone.trails.has(t.name)) {
+    const m = (trailMetres.get(t.name) || 0) + skier.speed * 0.25;
+    trailMetres.set(t.name, m);
+    if (m >= 150) { cbDone.trails.add(t.name); saveDone(); note(`New trail: ${t.name}  ·  ${cbDone.trails.size} of ${CB_TRAILS.length} skied`); sound.ding('clean'); }
+  }
   // the nearest lift you can still ski down to, with an arrow pointing to it from where the camera looks
   let lift = null, ld = 1e9;
   for (const l of cbs.lifts) { const b = l.L.bot, d = Math.hypot(b.x - skier.pos.x, b.z - skier.pos.z); if (b.y < skier.pos.y + 15 && d < ld) { ld = d; lift = l; } }
