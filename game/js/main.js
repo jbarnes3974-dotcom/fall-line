@@ -53,7 +53,7 @@ const cbs = CB ? buildCB(scene, CB) : null;
 if (CB) buildPark(scene);
 const props = CB ? null : buildProps(scene);
 const course = CB ? null : buildCourse(scene);
-const weather = new Weather({ scene, sky, sun, hemi, renderer, far: CB ? 9000 : 2600 });
+const weather = new Weather({ scene, sky, sun, hemi, renderer, sunDir: SUN_DIR, far: CB ? 9000 : 2600 });
 
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 12000);
 addEventListener('resize', () => {

@@ -1,4 +1,4 @@
-// Two kinds of day. Bluebird: the default, hard sun and a deep blue sky. Snowing: low cloud, flat light
+// Three kinds of day (late day is described below). Bluebird: the default, hard sun and a deep blue sky. Snowing: low cloud, flat light
 // (the sun is a pale disc, shadows almost gone, the snow loses its sparkle and contrast, which is exactly
 // why skiing in a storm is hard to read), close fog, and snow falling around you.
 // The change is blended over a few seconds rather than switched.
@@ -50,42 +50,58 @@ function flakes() {
   return pts;
 }
 
-const C = (h) => new THREE.Color(h);
+const C = (h) => new THREE.Color(h), D = (x, y, z) => new THREE.Vector3(x, y, z).normalize();
+// Late day: the sun low in the west, warm light, long blue shadows across the runs, a peach horizon.
+// It comes from the side rather than from up the hill, or the slope would sit in its own shadow.
 const DAY = {
-  bluebird: { top: C(0x2f62a8), mid: C(0x8db6e0), bot: C(0xdce8f3), fog: C(0xd3e2f0), near: 120, far: 2600, sun: 2.6, hemi: 1.35, glow: 1, glint: 1, env: 0.55, exp: 1.12, snow: 0 },
-  snowing: { top: C(0xb3bbc6), mid: C(0xc9cfd8), bot: C(0xcbd1da), fog: C(0xcbd1da), near: 12, far: 360, sun: 0.55, hemi: 2.1, glow: 0.08, glint: 0.1, env: 0.4, exp: 1.05, snow: 1 },
+  bluebird: { top: C(0x2f62a8), mid: C(0x8db6e0), bot: C(0xdce8f3), fog: C(0xd3e2f0), sunCol: C(0xfff0da), dir: D(-0.45, 0.42, -0.78), near: 120, far: 2600, sun: 2.6, hemi: 1.35, glow: 1, glint: 1, env: 0.55, exp: 1.12, snow: 0 },
+  snowing: { top: C(0xb3bbc6), mid: C(0xc9cfd8), bot: C(0xcbd1da), fog: C(0xcbd1da), sunCol: C(0xf0f2f5), dir: D(-0.45, 0.42, -0.78), near: 12, far: 360, sun: 0.55, hemi: 2.1, glow: 0.08, glint: 0.1, env: 0.4, exp: 1.05, snow: 1 },
+  lateday: { top: C(0x2a4f93), mid: C(0xa9b3d2), bot: C(0xf6e4d6), fog: C(0xe4d0c3), sunCol: C(0xffcc9c), dir: D(-0.93, 0.24, 0.28), near: 150, far: 2600, sun: 2.2, hemi: 0.8, glow: 1.5, glint: 1.4, env: 0.35, exp: 1.12, snow: 0 },
 };
+const COLS = ['top', 'mid', 'bot', 'fog', 'sunCol'], NUMS = ['sun', 'hemi', 'glow', 'glint', 'env', 'exp', 'snow'], LOGS = ['near', 'far'];
+const copyDay = (d) => { const o = { dir: d.dir.clone() }; for (const k of COLS) o[k] = d[k].clone(); for (const k of [...NUMS, ...LOGS]) o[k] = d[k]; return o; };
 
 export class Weather {
-  constructor({ scene, sky, sun, hemi, renderer, far = 2600 }) {
-    Object.assign(this, { scene, sky, sun, hemi, renderer });
-    DAY.bluebird.far = far;   // the real mountain shows the peaks around it, kilometres away
+  constructor({ scene, sky, sun, hemi, renderer, sunDir, far = 2600 }) {
+    Object.assign(this, { scene, sky, sun, hemi, renderer, sunDir });
+    DAY.bluebird.far = DAY.lateday.far = far;   // the real mountain shows the peaks around it, kilometres away
     this.pts = flakes(); scene.add(this.pts);
-    this.t = 0; this.k = 0;
+    this.t = 0;
     let saved = 'bluebird';
     try { saved = localStorage.getItem('fall-line-weather') || 'bluebird'; } catch (e) {}
     this.kind = DAY[saved] ? saved : 'bluebird';
-    this.k = this.kind === 'snowing' ? 1 : 0;
+    this.cur = copyDay(DAY[this.kind]); this.from = copyDay(this.cur); this.k = 1;
     this.apply();
   }
-  set(kind) { this.kind = kind; try { localStorage.setItem('fall-line-weather', kind); } catch (e) {} }
-  apply() {
-    const a = DAY.bluebird, b = DAY.snowing, k = this.k, L = (x, y) => x + (y - x) * k;
-    const u = this.sky.material.uniforms;
-    u.top.value.copy(a.top).lerp(b.top, k); u.mid.value.copy(a.mid).lerp(b.mid, k); u.bot.value.copy(a.bot).lerp(b.bot, k); u.glow.value = L(a.glow, b.glow); u.match.value = k;   // in cloud the sky goes through the same tone curve as the fog, so they meet seamlessly
-    const f = this.scene.fog; f.color.copy(a.fog).lerp(b.fog, k);
+  set(kind) {
+    if (!DAY[kind]) return;
+    this.kind = kind; this.from = copyDay(this.cur); this.k = 0;   // blend from wherever it is now
+    try { localStorage.setItem('fall-line-weather', kind); } catch (e) {}
+  }
+  blend() {
+    const a = this.from, b = DAY[this.kind], c = this.cur, k = this.k;
+    for (const n of COLS) c[n].copy(a[n]).lerp(b[n], k);
+    for (const n of NUMS) c[n] = a[n] + (b[n] - a[n]) * k;
     // fog distance blends on a log scale so the cloud rolls in gradually instead of all at the end
-    f.near = Math.exp(L(Math.log(a.near), Math.log(b.near))); f.far = Math.exp(L(Math.log(a.far), Math.log(b.far)));
-    this.sun.intensity = L(a.sun, b.sun); this.hemi.intensity = L(a.hemi, b.hemi);
-    this.scene.environmentIntensity = L(a.env, b.env);
-    this.renderer.toneMappingExposure = L(a.exp, b.exp);
-    snowFx.glint.value = L(a.glint, b.glint);
-    this.pts.material.uniforms.uAmt.value = Math.max(0, k * 1.25 - 0.25);
-    this.pts.visible = k > 0.01;
+    for (const n of LOGS) c[n] = Math.exp(Math.log(a[n]) + (Math.log(b[n]) - Math.log(a[n])) * k);
+    c.dir.copy(a.dir).lerp(b.dir, k).normalize();
+  }
+  apply() {
+    const c = this.cur, u = this.sky.material.uniforms;
+    u.top.value.copy(c.top); u.mid.value.copy(c.mid); u.bot.value.copy(c.bot); u.glow.value = c.glow;
+    u.match.value = c.snow;   // in cloud the sky goes through the same tone curve as the fog, so they meet seamlessly
+    if (u.sun) u.sun.value.copy(c.dir);
+    if (this.sunDir) this.sunDir.copy(c.dir);
+    const f = this.scene.fog; f.color.copy(c.fog); f.near = c.near; f.far = c.far;
+    this.sun.intensity = c.sun; this.sun.color.copy(c.sunCol); this.hemi.intensity = c.hemi;
+    this.scene.environmentIntensity = c.env;
+    this.renderer.toneMappingExposure = c.exp;
+    snowFx.glint.value = c.glint;
+    this.pts.material.uniforms.uAmt.value = Math.max(0, c.snow * 1.25 - 0.25);
+    this.pts.visible = c.snow > 0.01;
   }
   update(dt, camera) {
-    const goal = this.kind === 'snowing' ? 1 : 0;
-    if (this.k !== goal) { this.k += Math.sign(goal - this.k) * Math.min(Math.abs(goal - this.k), dt / 4); this.apply(); }
+    if (this.k < 1) { this.k = Math.min(1, this.k + dt / 4); this.blend(); this.apply(); }
     this.t += dt;
     const u = this.pts.material.uniforms;
     u.uTime.value = this.t; u.uCenter.value.copy(camera.position);
