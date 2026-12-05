@@ -51,8 +51,11 @@ M = {
     "skiBase": mat("SkiBase", "#141416", 0.4),
     "pole": mat("Pole", "#8C9096", 0.3, 0.8),
     "grip": mat("PoleGrip", "#1C1C1F", 0.6),
+    "hem": mat("Hem", "#2A3B5C", 0.8),
+    "binding": mat("Binding", "#A9AEB6", 0.3, 0.85),
+    "sole": mat("Sole", "#141416", 0.8),
+    "bootAccent": mat("BootAccent", "#B4442A", 0.4),
 }
-MAT_ORDER = list(M.keys())
 
 # ---------------------------------------------------------------- skeleton
 # joint positions (metres). Left side is +X; the right side is mirrored.
@@ -96,102 +99,141 @@ for name, h, t, parent in BONES:
         b.use_connect = False
 bpy.ops.object.mode_set(mode="OBJECT")
 
-# ---------------------------------------------------------------- body (skin modifier)
-verts, radii, edges = [], [], []
-def add(p, r):
-    verts.append(p); radii.append(r); return len(verts) - 1
-
-v_pel = add(jp("pelvis"), (0.165, 0.130))
-v_wai = add(jp("waist"), (0.172, 0.135))
-v_che = add(jp("chest"), (0.198, 0.145))
-v_nek = add(jp("neck") + Vector((0, 0, 0.02)), (0.075, 0.078))
-v_hed = add(jp("head"), (0.112, 0.124))
-v_top = add(jp("headTop") - Vector((0, 0, 0.035)), (0.085, 0.09))
-edges += [(v_pel, v_wai), (v_wai, v_che), (v_che, v_nek), (v_nek, v_hed), (v_hed, v_top)]
-for s in (1, -1):
-    sh = add(jp("shoulder", s), (0.088, 0.088))
-    el = add(jp("elbow", s), (0.070, 0.070))
-    wr = add(jp("wrist", s), (0.058, 0.058))
-    ha = add(jp("handTip", s), (0.060, 0.047))
-    hp = add(jp("hip", s), (0.105, 0.105))
-    kn = add(jp("knee", s), (0.088, 0.090))
-    an = add(jp("ankle", s) + Vector((0, -0.01, 0.06)), (0.090, 0.094))
-    edges += [(v_che, sh), (sh, el), (el, wr), (wr, ha), (v_pel, hp), (hp, kn), (kn, an)]
-
-me = bpy.data.meshes.new("BodySkeleton")
-me.from_pydata([tuple(v) for v in verts], edges, [])
-body = bpy.data.objects.new("Body", me)
-scene.collection.objects.link(body)
-skin = body.modifiers.new("Skin", "SKIN")
-skin.branch_smoothing = 0.6
-sv = me.skin_vertices[0].data
-for i, r in enumerate(radii):
-    sv[i].radius = r
-sv[v_pel].use_root = True
-sub = body.modifiers.new("Subsurf", "SUBSURF")
-sub.levels = 2
-dg = bpy.context.evaluated_depsgraph_get()
-body_mesh = bpy.data.meshes.new_from_object(body.evaluated_get(dg))
-bpy.data.objects.remove(body)
-body = bpy.data.objects.new("Skier", body_mesh)
-scene.collection.objects.link(body)
-
-# ---------------------------------------------------------------- weights + materials for the body
+# ---------------------------------------------------------------- body: lofted cross-sections
+# Each part is a tube of rounded cross-sections swept along the bones (a Catmull-Rom curve through the
+# given centres and radii), so the silhouette has real shape: hips and seat, a deep chest, puffy jacket
+# sleeves with cuffs, baggy pants that bend at the knee and flare over the boots.
 segs = [(n, h, t) for n, h, t, _ in BONES]
 def seg_dist(p, a, b):
     ab = b - a
     t = max(0.0, min(1.0, (p - a).dot(ab) / ab.length_squared))
     return (p - (a + ab * t)).length
 
-def body_weights(p):
-    d = sorted(((seg_dist(p, h, t), n) for n, h, t in segs))
-    # never blend across the body midline into the other limb
+def body_weights(p, allowed=None):
+    d = sorted(((seg_dist(p, h, t), n) for n, h, t in segs if allowed is None or n in allowed))
     side = "L" if p.x > 0.03 else ("R" if p.x < -0.03 else None)
     d = [x for x in d if not (side and x[1].endswith("_R" if side == "L" else "_L"))]
     top = d[:3]
-    w = [(1.0 / max(dd, 0.004) ** 4, n) for dd, n in top]
+    w = [(1.0 / max(dd, 0.004) ** POW, n) for dd, n in top]
     tot = sum(x for x, _ in w)
     return [(x / tot, n) for x, n in w if x / tot > 0.02], top[0][1]
+POW = 3   # softer falloff than 4: smoother bends at knees and elbows
 
-bm = bmesh.new(); bm.from_mesh(body.data)
-for z in (0.235, 0.93, 1.235, 1.300, 1.345):
-    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=0.0001,
-                           plane_co=(0, 0, z), plane_no=(0, 0, 1))
-for x in (0.405, -0.405):   # glove cuff line on the forearm
-    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=0.0001,
-                           plane_co=(x, 0, 1.0), plane_no=(0.55 if x > 0 else -0.55, 0, -0.83))
-bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
-# open pant hem: the baggy cuff drops over the boot instead of going into it
-bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.calc_center_median().z < 0.235], context="FACES")
-bm.to_mesh(body.data); bm.free()
-
-for m in M.values():
-    body.data.materials.append(m)
+MAT_ORDER = list(M.keys())
 MI = {k: i for i, k in enumerate(MAT_ORDER)}
 
-groups = {n: body.vertex_groups.new(name=n) for n, *_ in BONES}
-for v in body.data.vertices:
-    ws, _ = body_weights(v.co)
-    for w, n in ws:
-        groups[n].add([v.index], w, "REPLACE")
+def cr(p0, p1, p2, p3, t):   # Catmull-Rom, works on floats and Vectors
+    t2, t3 = t * t, t * t * t
+    return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
 
-for poly in body.data.polygons:
-    c = poly.center
-    _, near = body_weights(c)
-    if near.startswith(("hand", "forearm")) and abs(c.x) > 0.25 and (abs(c.x) - 0.405) * 0.55 - (c.z - 1.0) * 0.83 > 0:
-        k = "gloves"
-    elif near in ("head", "neck"):
-        k = "gaiter"
-    elif c.z < 0.93 and not near.startswith(("hand", "forearm", "upperarm")):
-        k = "pants"
-    elif 1.235 < c.z < 1.30 and not near.startswith(("forearm", "hand")):
-        k = "stripeA"
-    elif 1.30 <= c.z < 1.345 and not near.startswith(("forearm", "hand")):
-        k = "stripeB"
+def loft(name, centers, radii, mats, allowed, seg=22, steps=4, sq=2.0, front=Vector((0, -1, 0)),
+         cap0=True, cap1=True, face_mat=None, rigid=None):
+    """centers: Vectors; radii: (side, front-back) half-sizes; mats: material per interval."""
+    n = len(centers)
+    C = [Vector(c) for c in centers]
+    R = [tuple(r) for r in radii]
+    samples = []   # (centre, ru, rv, mat)
+    for k in range(n - 1):
+        for j in range(steps if k < n - 2 else steps + 1):
+            t = j / steps
+            i0, i1, i2, i3 = max(0, k - 1), k, k + 1, min(n - 1, k + 2)
+            c = cr(C[i0], C[i1], C[i2], C[i3], t)
+            ru = cr(R[i0][0], R[i1][0], R[i2][0], R[i3][0], t)
+            rv = cr(R[i0][1], R[i1][1], R[i2][1], R[i3][1], t)
+            samples.append((c, ru, rv, mats[k]))
+    bm = bmesh.new()
+    rings = []
+    for i, (c, ru, rv, m) in enumerate(samples):
+        a, b = samples[max(0, i - 1)][0], samples[min(len(samples) - 1, i + 1)][0]
+        T = (b - a).normalized()
+        V = (front - T * front.dot(T)).normalized()
+        U = T.cross(V).normalized()
+        ring = []
+        for q in range(seg):
+            ang = 2 * math.pi * q / seg
+            co, si = math.cos(ang), math.sin(ang)
+            x = math.copysign(abs(co) ** (2 / sq), co); y = math.copysign(abs(si) ** (2 / sq), si)
+            ring.append(bm.verts.new(c + U * (ru * x) + V * (rv * y)))
+        rings.append((ring, m))
+    for i in range(len(rings) - 1):
+        r0, m = rings[i]; r1, _ = rings[i + 1]
+        for q in range(seg):
+            f = bm.faces.new((r0[q], r0[(q + 1) % seg], r1[(q + 1) % seg], r1[q]))
+            f.material_index = MI[m]
+    for cap, idx in ((cap0, 0), (cap1, -1)):
+        if not cap: continue
+        r, m = rings[idx]
+        ctr = bm.verts.new(samples[idx][0])
+        for q in range(seg):
+            f = bm.faces.new((r[q], r[(q + 1) % seg], ctr) if idx == -1 else (r[(q + 1) % seg], r[q], ctr))
+            f.material_index = MI[m]
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    if face_mat:
+        for f in bm.faces:
+            k = face_mat(f.calc_center_median(), MAT_ORDER[f.material_index])
+            if k: f.material_index = MI[k]
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    o = bpy.data.objects.new(name, me); scene.collection.objects.link(o)
+    for m in M.values(): o.data.materials.append(m)
+    for p in o.data.polygons: p.use_smooth = True
+    if rigid:
+        vg = o.vertex_groups.new(name=rigid); vg.add(list(range(len(me.vertices))), 1.0, "REPLACE")
     else:
-        k = "jacket"
-    poly.material_index = MI[k]
-    poly.use_smooth = True
+        groups = {}
+        for v in me.vertices:
+            al = allowed if v.co.z < 0.95 else [n for n in allowed if not n.startswith("thigh")]   # only the hem follows the legs
+            for w, bn in body_weights(v.co, al)[0]:
+                if bn not in groups: groups[bn] = o.vertex_groups.new(name=bn)
+                groups[bn].add([v.index], w, "REPLACE")
+    return o
+
+def stripes(c, cur):   # the chest bands run round the torso and across the upper sleeves
+    if cur != "jacket": return None
+    if 1.235 < c.z < 1.30: return "stripeA"
+    if 1.30 <= c.z < 1.345: return "stripeB"
+    return None
+
+parts = []
+# jacket torso: hem flare, waist, a deep chest, square-ish shoulders (superellipse sections)
+TOR = [(0.855, 0.182, 0.138, 0.006), (0.905, 0.178, 0.134, 0.006), (0.99, 0.170, 0.128, 0.002),
+       (1.09, 0.168, 0.127, -0.004), (1.20, 0.186, 0.137, -0.010), (1.30, 0.202, 0.142, -0.012),
+       (1.37, 0.204, 0.134, -0.006), (1.425, 0.192, 0.118, 0.004), (1.462, 0.140, 0.098, 0.008), (1.485, 0.08, 0.07, 0.008)]
+body = loft("Skier", [Vector((0, y, z)) for z, _, _, y in TOR], [(w, d) for _, w, d, _ in TOR],
+            ["hem"] + ["jacket"] * (len(TOR) - 2), ["hips", "spine", "chest", "clavicle_L", "clavicle_R", "thigh_L", "thigh_R"],
+            seg=28, sq=2.25, face_mat=stripes)
+# pelvis (pants) under the hem
+parts.append(loft("Pelvis", [Vector((0, 0.006, z)) for z in (0.76, 0.84, 0.93)], [(0.150, 0.114), (0.160, 0.121), (0.150, 0.114)],
+                  ["pants", "pants"], ["hips", "thigh_L", "thigh_R"], seg=24, sq=2.3))
+for s, sfx in ((1, "L"), (-1, "R")):
+    hip, knee, ank = jp("hip", s), jp("knee", s), jp("ankle", s)
+    th, sh = knee - hip, ank - knee
+    # baggy pants: full at the seat, easing to the knee (a touch of kneecap), roomy shin, flared hem over the boot
+    parts.append(loft(f"Leg_{sfx}",
+        [hip + Vector((s * -0.012, 0.004, -0.03)), hip + th * 0.25, hip + th * 0.62, knee - th * 0.08 + Vector((0, -0.006, 0)),
+         knee + Vector((0, -0.008, 0)), knee + sh * 0.3, knee + sh * 0.62, Vector((ank.x, ank.y - 0.004, 0.30)), Vector((ank.x, ank.y - 0.006, 0.215))],
+        [(0.090, 0.094), (0.094, 0.098), (0.087, 0.091), (0.079, 0.086), (0.078, 0.087), (0.077, 0.083), (0.082, 0.088), (0.093, 0.100), (0.099, 0.106)],
+        ["pants"] * 8, ["hips", f"thigh_{sfx}", f"shin_{sfx}"], seg=20, cap1=False))
+    sho, elb, wri, tip = jp("shoulder", s), jp("elbow", s), jp("wrist", s), jp("handTip", s)
+    ua, fa = elb - sho, wri - elb
+    # puffy shell sleeve: deltoid, biceps, elbow, forearm, a gathered cuff
+    parts.append(loft(f"Arm_{sfx}",
+        [sho - ua * 0.18 + Vector((-s * 0.02, 0, 0.01)), sho + ua * 0.05, sho + ua * 0.4, sho + ua * 0.78, elb, elb + fa * 0.45, wri - fa * 0.16, wri - fa * 0.02],
+        [(0.068, 0.068), (0.076, 0.075), (0.074, 0.072), (0.069, 0.067), (0.065, 0.064), (0.062, 0.061), (0.066, 0.065), (0.061, 0.060)],
+        ["jacket"] * 6 + ["hem"], [f"clavicle_{sfx}", f"upperarm_{sfx}", f"forearm_{sfx}"], seg=18,
+        face_mat=lambda c, cur, sho=sho, ua=ua: stripes(sho + ua * max(-0.3, min(1.0, (c - sho).dot(ua) / ua.length_squared)), cur)))
+    # mitten (thin across the palm, wide front to back) and thumb, rigid in the hand
+    d = tip - wri
+    parts.append(loft(f"Mitten_{sfx}", [wri - d * 0.15, wri + d * 0.25, wri + d * 0.7, tip + d * 0.12, tip + d * 0.3],
+        [(0.036, 0.040), (0.040, 0.050), (0.038, 0.050), (0.032, 0.044), (0.018, 0.024)], ["gloves"] * 4, None, seg=16, rigid=f"hand_{sfx}"))
+    tb = wri + d * 0.3 + Vector((-s * 0.012, -0.028, 0))
+    parts.append(loft(f"Thumb_{sfx}", [tb, tb + d * 0.35 + Vector((0, -0.03, 0)), tb + d * 0.55 + Vector((0, -0.045, -0.01))],
+        [(0.018, 0.018), (0.017, 0.017), (0.012, 0.012)], ["gloves"] * 2, None, seg=10, rigid=f"hand_{sfx}"))
+# neck gaiter and head (a balaclava under the helmet and goggles)
+parts.append(loft("Neck", [Vector((0, 0.005, z)) for z in (1.43, 1.50, 1.565)], [(0.064, 0.066), (0.062, 0.064), (0.070, 0.074)],
+                  ["gaiter", "gaiter"], ["chest", "neck", "head"], seg=18, cap0=False, cap1=False))
+HEAD = [(1.50, 0.058, 0.064, -0.004), (1.55, 0.084, 0.098, -0.006), (1.615, 0.092, 0.106, -0.002), (1.675, 0.088, 0.100, 0.004),
+        (1.715, 0.064, 0.074, 0.006), (1.735, 0.03, 0.035, 0.006)]
+parts.append(loft("Head", [Vector((0, y, z)) for z, _, _, y in HEAD], [(w, dd) for _, w, dd, _ in HEAD], ["gaiter"] * 5, None, seg=22, rigid="head"))
 
 # ---------------------------------------------------------------- rigid gear
 def new_obj(name, bm):
@@ -202,6 +244,7 @@ def new_obj(name, bm):
     return o
 
 def finish(o, matkey, bone, smooth=False):
+    if matkey is None: return o
     o.data.materials.append(M[matkey])
     for p in o.data.polygons:
         p.use_smooth = smooth
@@ -229,7 +272,22 @@ def cyl(name, p0, p1, r, seg=10):
     o.location = (p0 + p1) / 2
     return o
 
-gear = []
+gear = [o for o in parts]
+
+# front zip: a thin dark strip just proud of the jacket front, skinned like the torso
+bm = bmesh.new(); prev = None
+for z, w, d, y in TOR[1:8]:
+    fy = y - d - 0.004
+    row = (bm.verts.new((-0.006, fy, z)), bm.verts.new((0.006, fy, z)))
+    if prev: bm.faces.new((prev[0], prev[1], row[1], row[0]))
+    prev = row
+zo = new_obj("Zip", bm); zo.data.materials.append(M["frame"])
+zg = {}
+for v in zo.data.vertices:
+    for w, bn in body_weights(v.co, ["hips", "spine", "chest"])[0]:
+        if bn not in zg: zg[bn] = zo.vertex_groups.new(name=bn)
+        zg[bn].add([v.index], w, "REPLACE")
+gear.append(zo)
 
 # helmet: half sphere, a bit longer front-to-back, low at the back
 bm = bmesh.new()
@@ -269,12 +327,22 @@ gear.append(finish(new_obj("Collar", bm), "jacket", "chest", True))
 for s, sfx in ((1, "L"), (-1, "R")):
     foot = f"foot_{sfx}"
     x = 0.11 * s
-    # boot shell, cuff, buckles
-    gear.append(finish(box(f"Boot_{sfx}", (0.115, 0.30, 0.10), (x, -0.025, 0.09), 0.02), "boot", foot))
-    gear.append(finish(box(f"BootCuff_{sfx}", (0.118, 0.155, 0.24), (x, 0.012, 0.215), 0.03), "boot", foot))
-    for i, z in enumerate((0.15, 0.205)):
-        gear.append(finish(box(f"Buckle_{sfx}{i}", (0.13, 0.03, 0.014), (x, -0.03 + i * 0.04, z)), "buckle", foot))
-    gear.append(finish(box(f"Binding_{sfx}", (0.07, 0.36, 0.022), (x, -0.025, 0.029)), "boot", foot))
+    # boot: a lofted shell (narrow toe, tall instep, heel), a forward-leaning cuff, buckles, a power strap,
+    # a thick sole; then a toe piece and heel piece on a plate
+    SH = [(-0.188, 0.036, 0.068), (-0.165, 0.050, 0.098), (-0.11, 0.057, 0.128), (-0.03, 0.060, 0.150), (0.06, 0.059, 0.152), (0.10, 0.054, 0.140), (0.12, 0.044, 0.118)]
+    gear.append(finish(loft(f"BootShell_{sfx}", [Vector((x, y, 0.036 + top / 2 - 0.018)) for y, _, top in SH],
+        [(w, top / 2 - 0.004) for _, w, top in SH], ["boot"] * (len(SH) - 1), None, seg=16, sq=3.0, front=Vector((0, 0, 1)), rigid=foot), None, None))
+    gear.append(finish(loft(f"BootCuff_{sfx}", [Vector((x, 0.024, 0.10)), Vector((x, 0.010, 0.22)), Vector((x, -0.004, 0.32))],
+        [(0.060, 0.080), (0.057, 0.071), (0.053, 0.062)], ["boot", "boot"], [f"shin_{sfx}", foot], seg=16, sq=2.6), None, None))
+    gear.append(finish(box(f"Sole_{sfx}", (0.118, 0.318, 0.022), (x, -0.034, 0.031), 0.006), "sole", foot))
+    # (the pants cover the cuff, so only the two instep buckles show; a red heel stripe on the shell)
+    for i, (yy, z) in enumerate(((-0.14, 0.118), (-0.085, 0.142))):
+        gear.append(finish(box(f"Buckle_{sfx}{i}", (0.124, 0.022, 0.012), (x, yy, z)), "buckle", foot))
+    gear.append(finish(box(f"HeelStripe_{sfx}", (0.112, 0.012, 0.05), (x, 0.118, 0.095)), "bootAccent", foot))
+    gear.append(finish(box(f"BindPlate_{sfx}", (0.07, 0.42, 0.012), (x, -0.025, 0.022)), "binding", foot))
+    gear.append(finish(box(f"BindToe_{sfx}", (0.078, 0.07, 0.045), (x, -0.215, 0.048), 0.008), "boot", foot))
+    gear.append(finish(box(f"BindHeel_{sfx}", (0.082, 0.11, 0.07), (x, 0.155, 0.06), 0.01), "binding", foot))
+    gear.append(finish(box(f"BindHeelTop_{sfx}", (0.084, 0.06, 0.02), (x, 0.13, 0.098), 0.006), "boot", foot))
 
     # ski: flat plank with an upturned tip and a slight tail kick
     L, W, T = 1.62, 0.088, 0.016

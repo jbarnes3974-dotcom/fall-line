@@ -10,7 +10,7 @@ rig = bpy.data.objects["SkierRig"]
 
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
-scene.cycles.samples = 40
+scene.cycles.samples = int(os.environ.get("SAMPLES", 40))
 scene.cycles.use_denoising = True
 scene.render.resolution_x = 900
 scene.render.resolution_y = 1100
