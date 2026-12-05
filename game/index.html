@@ -37,6 +37,14 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
 .maps a small{display:none}
 .go{display:flex;flex-direction:column;align-items:center;gap:10px}
 #go:not(:disabled)+.load{visibility:hidden}.load{width:160px;height:1px;background:var(--line);overflow:hidden}#loadbar{height:100%;width:0;background:#fff;transition:width .2s}
+/* multiplayer: who's here, and your name */
+#online{position:fixed;top:max(3vh,16px);left:50%;transform:translateX(-50%);z-index:3;font-size:13px;letter-spacing:.06em;color:var(--soft);text-shadow:var(--sh);white-space:nowrap;pointer-events:none}
+#online::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:8px;background:rgba(255,255,255,.45);vertical-align:1px}
+#online.live{color:#fff}#online.live::before{background:#5fd38d;box-shadow:0 0 8px #5fd38d}#online[hidden]{display:none}
+.pname{display:flex;align-items:center;gap:10px;font-size:13px;letter-spacing:.08em;color:var(--soft)}
+#pname{width:150px;padding:6px 12px;font:400 15px "Inter Tight",sans-serif;color:#fff;background:rgba(8,14,24,.35);border:1px solid var(--line);border-radius:999px;outline:none;text-align:center}
+.pname[hidden]{display:none}
+.kit{display:flex;gap:8px}.kit button{width:20px;height:20px;min-height:0;padding:0;border-radius:50%;border:2px solid rgba(255,255,255,.35);box-shadow:0 1px 3px rgba(0,0,0,.3)}.kit button[aria-pressed=true]{border-color:#fff;transform:scale(1.2)}#pname:focus{border-color:#fff}#pname::placeholder{color:rgba(255,255,255,.45)}
 .press{font-size:13px;letter-spacing:.08em;color:var(--soft)}.touch .press{display:none}
 /* how to play: a glass panel that opens from the top-right link */
 #info{position:absolute;right:max(3vw,18px);top:max(3vh,12px);text-align:left;text-shadow:none;max-width:calc(100vw - 36px)}
@@ -134,6 +142,7 @@ body.riding::after{content:"";position:fixed;inset:0;z-index:1;pointer-events:no
 <div id="race" aria-live="polite"></div>
 <div id="note" role="status"></div>
 <div id="fade"></div>
+<div id="online" hidden aria-live="polite"></div>
 
 <div id="intro">
   <div id="where">Practice hill</div>
@@ -173,6 +182,8 @@ body.riding::after{content:"";position:fixed;inset:0;z-index:1;pointer-events:no
       <button id="go" disabled>Loading the skier…</button>
       <div class="load"><div id="loadbar"></div></div>
       <span class="press">or press Enter</span>
+      <div class="kit" id="kit" role="group" aria-label="Jacket colour"></div>
+      <label class="pname">Your name <input id="pname" maxlength="16" placeholder="Skier" autocomplete="nickname" spellcheck="false"></label>
     </div>
   </div>
 </div>

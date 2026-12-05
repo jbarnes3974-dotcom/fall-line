@@ -1,0 +1,14 @@
+# Fall Line multiplayer server: one Durable Object per mountain ("room").
+# Deploy:  npx wrangler deploy      (needs a free Cloudflare account; `npx wrangler login` first)
+# Local:   npx wrangler dev         (ws://localhost:8787/room/practice)
+name = "fall-line"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

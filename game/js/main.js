@@ -5,11 +5,13 @@ import { buildCB } from './cbscene.js';
 import { Skier } from './skier.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { buildProps } from './props.js';
-import { Crowd } from './npc.js';
+import { Crowd, KITS, KIT_SWATCH, dress } from './npc.js';
 import { buildCourse, fmtTime, COURSE } from './course.js';
 import { Challenges, CHALLENGES } from './challenges.js';
 import { Sound } from './audio.js';
 import { Weather } from './weather.js';
+import { Net, playerName, setPlayerName, playerKit, setPlayerKit } from './net.js';
+import { MAP } from './world.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -65,6 +67,7 @@ addEventListener('resize', () => {
 const keys = new Set();
 const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyA', 'KeyD', 'KeyW', 'KeyS', 'ShiftLeft', 'ShiftRight', 'KeyJ', 'KeyK'];
 addEventListener('keydown', e => {
+  if (e.target && e.target.tagName === 'INPUT') return;   // typing your name
   if (GAME_KEYS.includes(e.code)) e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
@@ -282,7 +285,7 @@ function respawn(z = START_Z, dx = 0) {
   if (CB && cbPark >= 0) { const p = parkStarts[cbPark]; skier.reset(p.x, p.z, p.yaw); }
   else if (CB && cbSpot) { skier.reset(cbSpot.x, cbSpot.z, cbSpot.yaw); cbSpot = null; }
   else if (CB) { const sp = CB.spawn(cbs.lifts[cbLift].L); skier.reset(sp.x, sp.z); }
-  else skier.reset(runCenter(z) + dx, z);
+  else skier.reset(runCenter(z) + dx + (net && net.enabled && !dx ? (Math.random() - 0.5) * 16 : 0), z);   // online: don't all land on one spot
   lastTrack = null;
   course?.reset(); challenges.resetRun(); $('race').classList.remove('on');
   snapCamera();
@@ -341,8 +344,10 @@ import('../models/skier-model.js').then(({ default: b64 }) => {
   new GLTFLoader().parse(bin.buffer, '', g => {
     crowd = new Crowd(scene, g.scene, CB ? 10 : 7);
     if (!CB) course.attachGhost(new Skier(cloneSkinned(g.scene)));
-    skier = new Skier(g.scene);
+    skier = new Skier(cloneSkinned(g.scene));   // a copy: g.scene stays as built, for the other players' clones
+    dress(skier.model, KITS[playerKit()]);
     scene.add(skier.obj);
+    net = new Net({ scene, template: g.scene, map: MAP, onChange: netHud });
     respawn();
     state = 'ready';
     $('go').disabled = false; $('go').textContent = 'Drop in';
@@ -351,7 +356,49 @@ import('../models/skier-model.js').then(({ default: b64 }) => {
 }).catch(err => { $('go').textContent = 'Could not load the skier'; console.error(err); });
 
 // ---------------------------------------------------------------- loop
-let crowd = null;
+let crowd = null, net = null;
+// multiplayer: how many others are here, and who just came and went
+function netHud() {
+  const el = $('online'); if (!el || !net) return;
+  el.hidden = !net.enabled;
+  const pn = document.querySelector('.pname'); if (pn) pn.hidden = !net.enabled;
+  const n = net.count;
+  el.textContent = net.status === 'online' ? (n ? `${n} other skier${n > 1 ? 's' : ''} here` : 'Online · just you so far') : net.status === 'connecting' ? 'Connecting…' : 'Offline · retrying';
+  el.classList.toggle('live', net.status === 'online' && n > 0);
+}
+function netEvents() {
+  for (const ev of net.events.splice(0)) {
+    if (ev.k === 'join') note(`${ev.name} dropped in`);
+    else if (ev.k === 'leave') note(`${ev.name} left`);
+    else if (ev.k === 'trick' && ev.at && skier && ev.at.distanceTo(skier.pos) < 150) note(`${ev.name} landed +${ev.v}`);
+  }
+}
+{ // your name, for the tag over your head
+  const inp = $('pname');
+  if (inp) {
+    inp.value = playerName();
+    const save = () => { const v = inp.value.trim().slice(0, 16); if (v !== playerName()) { setPlayerName(v); if (net) net.restart(); } };
+    inp.addEventListener('change', save);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { save(); inp.blur(); } });
+  }
+  // your jacket: a row of swatches
+  const row = $('kit');
+  if (row) {
+    KIT_SWATCH.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.style.background = '#' + c.toString(16).padStart(6, '0');
+      b.setAttribute('aria-label', 'Jacket colour ' + (i + 1)); b.setAttribute('aria-pressed', i === playerKit());
+      b.onclick = () => {
+        setPlayerKit(i);
+        for (const x of row.children) x.setAttribute('aria-pressed', x === b);
+        if (skier) dress(skier.model, KITS[i]);
+        if (net && net.enabled) net.restart();
+        b.blur();
+      };
+      row.appendChild(b);
+    });
+  }
+}
 let last = performance.now(), acc = 0, liftT = 0, shake = 0, dip = 0, slowmo = 0;
 const STEP = 1 / 120;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -359,7 +406,7 @@ let camRoll = 0;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
 const sim = (window.__sim = { mult: 1, fixed: 0 });
-window.__game = { get skier() { return skier; }, get cbRun() { return cbRun; }, get cbDay() { return cbDay; }, get crowd() { return crowd; }, sound, weather, course, CB, cbs, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
+window.__game = { get skier() { return skier; }, get net() { return net; }, get cbRun() { return cbRun; }, get cbDay() { return cbDay; }, get crowd() { return crowd; }, sound, weather, course, CB, cbs, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
 
 // automatic quality: if frames run slow, draw fewer pixels (then cheaper shadows); if there's headroom, go back up
 const MAX_PR = Math.min(devicePixelRatio, 2);
@@ -386,6 +433,7 @@ requestAnimationFrame(frame);
   if (!skier) { renderer.render(scene, camera); return; }
   if (sim.fixed) dt = sim.fixed;
   for (let k = 0; k < sim.mult; k++) tick(k === sim.mult - 1 ? dt : dt);
+  if (net) { net.update(dt, skier, state === 'ride', camera.position); netEvents(); }
   renderer.render(scene, camera);
 }
 
@@ -423,6 +471,7 @@ function tick(dt) {
       const isTrick = e.spin >= 180 || e.flips || e.grabs.length || e.grind;
       if (e.air >= 0.55 || isTrick) {
         const { pts, mult } = scoreTrick(e, performance.now() / 1000);
+        if (net && pts >= 200) net.emit('trick', pts);
         const landed = { stomped: 'Stomped it', clean: 'Clean', sketchy: 'Sketchy' }[e.quality];
         const where = e.where === 'cased' ? 'cased the table' : e.where === 'overshot' ? 'overshot the landing' : e.where === 'sweet' ? 'sweet spot' : '';
         const detail = [`+${pts}${mult > 1 ? ` (combo x${mult.toFixed(2).replace(/0$/, '')})` : ''}`, landed + (where ? `, ${where}` : ''), `${e.air.toFixed(1)} s`, `${Math.round(e.dist)} m`].join(' · ');

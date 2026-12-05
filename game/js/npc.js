@@ -8,7 +8,7 @@ import { Skier } from './skier.js';
 import { runCenter, RUN_HALF, START_Z, END_Z, PARK_Z0, PARK_Z1, kickers, ground, treeHit, MOGULS, CB, normal } from './world.js';
 const _n = new THREE.Vector3();
 
-const OUTFITS = [
+export const OUTFITS = [
   { Jacket: 0x2f6fb5, StripeRust: 0xefe4cc, StripeCream: 0x1f2c45, Pants: 0x1b1b1f, Helmet: 0x1b1b1f, Lens: 0x6fb7e0 },
   { Jacket: 0xc8432b, StripeRust: 0x1f2c45, StripeCream: 0xefe4cc, Pants: 0x2b2b30, Helmet: 0xefe4cc, Lens: 0xe0b341 },
   { Jacket: 0x2a8a6a, StripeRust: 0xe0b341, StripeCream: 0xefe4cc, Pants: 0x5a4a3a, Helmet: 0x2a8a6a, Lens: 0xd36aa0 },
@@ -16,6 +16,18 @@ const OUTFITS = [
   { Jacket: 0xe6e1d6, StripeRust: 0xc8432b, StripeCream: 0x2f6fb5, Pants: 0x8a2a2a, Helmet: 0xc8432b, Lens: 0xe07a55 },
   { Jacket: 0x1d2433, StripeRust: 0xd0602a, StripeCream: 0xd0602a, Pants: 0x3a5a3a, Helmet: 0x3a3a40, Lens: 0xe0b341 },
 ];
+
+// the kits a player can pick: the model's own colours (mustard jacket), then the crowd's
+export const KITS = [{ Jacket: 0xd9971f, StripeRust: 0xb4442a, StripeCream: 0xefe4cc, Pants: 0x1f2c45, Helmet: 0xeee7d8, Lens: 0xe07a55 }, ...OUTFITS];
+export const KIT_SWATCH = KITS.map(k => k.Jacket);
+export function dress(model, outfit) {
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const re = mats.map(m => { const c = outfit[m.name]; if (c === undefined) return m; const n = m.clone(); n.color.setHex(c); return n; });
+    o.material = Array.isArray(o.material) ? re : re[0];
+  });
+}
 
 // how each kind of skier rides: comfortable speed (m/s), turn width (m), turn rhythm (m of run per turn)
 const STYLES = {
@@ -32,12 +44,7 @@ export class Crowd {
     for (let i = 0; i < count; i++) {
       const model = clone(gltfScene);
       const outfit = OUTFITS[i % OUTFITS.length];
-      model.traverse(o => {
-        if (!o.isMesh) return;
-        const mats = Array.isArray(o.material) ? o.material : [o.material];
-        const re = mats.map(m => { const c = outfit[m.name]; if (c === undefined) return m; const n = m.clone(); n.color.setHex(c); return n; });
-        o.material = Array.isArray(o.material) ? re : re[0];
-      });
+      dress(model, outfit);
       const s = new Skier(model);
       const style = STYLES[kinds[i % kinds.length]];
       const npc = { s, kind: kinds[i % kinds.length], style, phase: Math.random() * 6.28, side: Math.random() < 0.5 ? -1 : 1, wait: 0, spinGoal: 0, lastTrack: null };
