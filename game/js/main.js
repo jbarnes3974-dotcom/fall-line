@@ -296,7 +296,7 @@ function togglePause() {
 if (CB) {   // intro card for the real mountain
   document.body.classList.add('cb'); $('unit').textContent = 'mph';
   $('introTag').textContent = 'Crested Butte, Colorado: the real terrain, trails and lifts. To ride a lift, stop beside it at the bottom.';
-  document.querySelector('#intro .sub').textContent = 'Terrain is from USGS elevation data, and trails, lifts and forest are from OpenStreetMap. You start at the top of Silver Queen. Ski to the bottom of any lift and stop beside it to ride up. Esc opens the trail map and lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. There is no terrain park here yet.';
+  document.querySelector('#intro .sub').textContent = 'Terrain is from USGS elevation data, and trails, lifts and forest are from OpenStreetMap. You start at the top of Silver Queen. Ski to the bottom of any lift and stop beside it to ride up. Esc opens the trail map and lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. The three real terrain parks (Smith Hill, Ten Peaks, Lower Keystone) have jumps, boxes and rails: drop in from the pause menu.';
   document.querySelector('#intro .more summary').textContent = 'Tricks, lifts and more';
   document.title = 'Fall Line: Crested Butte (beta)';
 }
