@@ -55,7 +55,7 @@ const C = (h) => new THREE.Color(h), D = (x, y, z) => new THREE.Vector3(x, y, z)
 // It comes from the side rather than from up the hill, or the slope would sit in its own shadow.
 const DAY = {
   bluebird: { top: C(0x2f62a8), mid: C(0x8db6e0), bot: C(0xdce8f3), fog: C(0xd3e2f0), sunCol: C(0xfff0da), dir: D(-0.45, 0.42, -0.78), near: 120, far: 2600, sun: 2.6, hemi: 1.35, glow: 1, glint: 1, env: 0.55, exp: 1.12, snow: 0 },
-  snowing: { top: C(0xb3bbc6), mid: C(0xc9cfd8), bot: C(0xcbd1da), fog: C(0xcbd1da), sunCol: C(0xf0f2f5), dir: D(-0.45, 0.42, -0.78), near: 12, far: 360, sun: 0.55, hemi: 2.1, glow: 0.08, glint: 0.1, env: 0.4, exp: 1.05, snow: 1 },
+  snowing: { top: C(0xcbd1da), mid: C(0xcbd1da), bot: C(0xcbd1da), fog: C(0xcbd1da), sunCol: C(0xf0f2f5), dir: D(-0.45, 0.42, -0.78), near: 12, far: 360, sun: 0.55, hemi: 2.1, glow: 0.08, glint: 0.1, env: 0.4, exp: 1.05, snow: 1 },
   lateday: { top: C(0x2a4f93), mid: C(0xa9b3d2), bot: C(0xf6e4d6), fog: C(0xe4d0c3), sunCol: C(0xffcc9c), dir: D(-0.93, 0.24, 0.28), near: 150, far: 2600, sun: 2.2, hemi: 0.8, glow: 1.5, glint: 1.4, env: 0.35, exp: 1.12, snow: 0 },
 };
 const COLS = ['top', 'mid', 'bot', 'fog', 'sunCol'], NUMS = ['sun', 'hemi', 'glow', 'glint', 'env', 'exp', 'snow'], LOGS = ['near', 'far'];
@@ -89,7 +89,7 @@ export class Weather {
   apply() {
     const c = this.cur, u = this.sky.material.uniforms;
     u.top.value.copy(c.top); u.mid.value.copy(c.mid); u.bot.value.copy(c.bot); u.glow.value = c.glow;
-    u.match.value = c.snow;   // in cloud the sky goes through the same tone curve as the fog, so they meet seamlessly
+    u.match.value = c.snow;   // in cloud the sky is encoded exactly like the fog, so they meet seamlessly
     if (u.sun) u.sun.value.copy(c.dir);
     if (this.sunDir) this.sunDir.copy(c.dir);
     const f = this.scene.fog; f.color.copy(c.fog); f.near = c.near; f.far = c.far;

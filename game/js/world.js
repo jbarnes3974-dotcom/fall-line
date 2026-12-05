@@ -577,10 +577,8 @@ export function buildSky() {
     fragmentShader: `uniform vec3 top, mid, bot, sun; uniform float glow, match; varying vec3 vP;
       void main(){ float y = vP.y; vec3 c = mix(bot, mid, smoothstep(-0.02, 0.18, y)); c = mix(c, top, smoothstep(0.18, 0.75, y));
         float s = max(dot(vP, sun), 0.); c += vec3(1., .86, .65) * (pow(s, 600.) * 2. + pow(s, 12.) * .18) * glow;
-        gl_FragColor = vec4(c, 1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-        gl_FragColor.rgb = mix(c, gl_FragColor.rgb, match); }`,
+        // match = 1: encode like the fog, which three.js adds after tone mapping, so in cloud sky and fog meet exactly
+        gl_FragColor = vec4(mix(c, sRGBTransferOETF(vec4(c, 1.)).rgb, match), 1.); }`,
   });
   return new THREE.Mesh(geo, mat);
 }
