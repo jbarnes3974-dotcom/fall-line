@@ -513,6 +513,7 @@ function tick(dt) {
     camera.position.set(c.x + Math.sin(a) * 3.2, c.y + 1.1, c.z + Math.cos(a) * 3.2); camera.lookAt(c.x, c.y + 0.8, c.z);
   }
   if (chair) chairCamera(dt);
+  if (CB && state === 'ready') flyCamera();
   camera.fov = 60 + clamp(sp - 8, 0, 30) * 0.45; camera.updateProjectionMatrix();
 
   sun.position.copy(skier.pos).addScaledVector(SUN_DIR, 150);
@@ -633,6 +634,22 @@ function rideChair(dt, inp) {
   $('altline').innerHTML = `<b>${l.L.name}</b> · ${Math.max(0, Math.round((l.length - s) / l.length * l.L.rise * 3.281)).toLocaleString()} ft to the top${c.ff > 6 ? ' · ⏩' : ''}`;
 }
 let snapChairCamera = false;
+// behind the title card on the real mountain: a slow aerial orbit of Mt. Crested Butte
+let fly = null;
+function flyCamera() {
+  if (!fly) {
+    let best = 0; for (let i = 1; i < CB.H.length; i++) if (CB.H[i] > CB.H[best]) best = i;
+    const d = CB.d, sx = d.x0 + (best % d.nx) * d.cell, sz = d.z0 + Math.floor(best / d.nx) * d.cell;
+    const b = cbs.lifts[cbLift].L.bot;
+    fly = { x: sx * 0.55 + b.x * 0.45, z: sz * 0.55 + b.z * 0.45, top: CB.H[best], low: b.y, a0: Math.atan2(b.x - sx, b.z - sz) };
+  }
+  const a = fly.a0 + 0.35 * Math.sin(performance.now() / 1000 * 0.03), R = 2900;
+  const x = fly.x + Math.sin(a) * R, z = fly.z + Math.cos(a) * R;
+  camera.position.set(x, Math.max(fly.top + 120, ground(x, z) + 200), z);
+  camera.lookAt(fly.x, fly.low + (fly.top - fly.low) * 0.45, fly.z);
+  // offset the view so the mountain sits right of the title card
+  camera.rotateY(0.28);
+}
 const _cp = new THREE.Vector3(), _cl = new THREE.Vector3();
 function chairCamera(dt) {
   const l = chair.l, d = l.L.dir, a = chair.ang + 0.45;
