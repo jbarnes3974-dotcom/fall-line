@@ -110,7 +110,7 @@ export function buildCB(scene, R) {
   // ---------------------------------------------- forest
   const treeNear = treeGeometry();
   const treeFar = (() => {   // a single snowy cone for trees further than a few hundred metres
-    const g = new THREE.ConeGeometry(2.3, 6.4, 6, 1); g.translate(0, 3.9, 0);
+    const g = new THREE.ConeGeometry(2.3, 6.4, 6, 1, true); g.translate(0, 3.9, 0);   // open: the base is never seen
     const ng = g.toNonIndexed(); ng.computeVertexNormals();
     const cl = [], dark = new THREE.Color(0x1d3529), sn = new THREE.Color(0xdfe6ee), p = ng.attributes.position;
     for (let i = 0; i < p.count; i++) { const cc = p.getY(i) > 6.5 ? sn : dark; cl.push(cc.r, cc.g, cc.b); }

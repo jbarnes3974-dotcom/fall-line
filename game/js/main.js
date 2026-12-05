@@ -81,6 +81,7 @@ addEventListener('blur', () => { keys.clear(); if (state === 'ride') togglePause
 // touch: drag on the left half to steer (how far you drag is how hard you turn), buttons on the right
 const touch = { steer: 0, up: false, brake: false, jump: false, grab: false };
 if (matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window) document.body.classList.add('touch');
+if (document.body.classList.contains('touch')) { const h = document.querySelector('.maphint'); if (h) h.textContent = 'Tap any trail on the map to drop in there.'; }
 {
   const pad = $('pad'), ring = pad.querySelector('.ring'), knob = pad.querySelector('.knob');
   let id = null, x0 = 0;
@@ -271,6 +272,7 @@ const cbDone = (() => { try { const o = JSON.parse(localStorage.getItem(DONE_KEY
 const saveDone = () => { try { localStorage.setItem(DONE_KEY, JSON.stringify({ trails: [...cbDone.trails], lifts: [...cbDone.lifts] })); } catch (e) {} };
 const trailMetres = new Map();
 let cbRun = newRun(), cbDay = { runs: 0, vert: 0, dist: 0, top: 0 };
+let cbSpot = null;   // a spot picked on the trail map: the next respawn goes there
 let cbLift = CB ? Math.max(0, cbs.lifts.findIndex(l => RESORT.start.test(l.L.name))) : 0;
 function respawn(z = START_Z, dx = 0) {
   if (chair) leaveChair();
@@ -278,6 +280,7 @@ function respawn(z = START_Z, dx = 0) {
   runScore = 0; chain = 0;
   if ($('score')) { $('score').textContent = '0'; $('combo').textContent = ''; }
   if (CB && cbPark >= 0) { const p = parkStarts[cbPark]; skier.reset(p.x, p.z, p.yaw); }
+  else if (CB && cbSpot) { skier.reset(cbSpot.x, cbSpot.z, cbSpot.yaw); cbSpot = null; }
   else if (CB) { const sp = CB.spawn(cbs.lifts[cbLift].L); skier.reset(sp.x, sp.z); }
   else skier.reset(runCenter(z) + dx, z);
   lastTrack = null;
@@ -673,6 +676,31 @@ const DIFF_NAME = ['', 'Easier', 'More difficult', 'Most difficult', 'Expert', '
 const DIFF_ICON = ['', '<i class="dg"></i>', '<i class="db"></i>', '<i class="dk"></i>', '<i class="dk"></i><i class="dk"></i>', '<i class="dk"></i><i class="dk"></i>'];
 // the trail map in the pause menu: shaded relief, forest, trails by difficulty, lifts, and you
 let mapBase = null;
+// click (or tap) the trail map to drop in on the nearest trail there, facing down the fall line
+function mapSpot(ev) {
+  const cv = $('tmap'), d = CB.d, r = cv.getBoundingClientRect(), k = cv.width / ((d.nx - 1) * d.cell);
+  const x = d.x0 + (ev.clientX - r.left) / r.width * cv.width / k, z = d.z0 + (ev.clientY - r.top) / r.height * cv.height / k;
+  let best = null, bd = 30 / k;   // within ~30 map pixels
+  for (const pi of CB.meta.pistes) {
+    if (pi.area) continue;
+    for (let i = 0; i < pi.p.length - 1; i++) {
+      const [ax, az] = pi.p[i], [bx, bz] = pi.p[i + 1], vx = bx - ax, vz = bz - az, l2 = vx * vx + vz * vz || 1;
+      const t = clamp(((x - ax) * vx + (z - az) * vz) / l2, 0, 1), px = ax + vx * t, pz = az + vz * t, dd = Math.hypot(x - px, z - pz);
+      if (dd < bd) { bd = dd; best = { x: px, z: pz, name: pi.name, vx, vz }; }
+    }
+  }
+  if (!best || !CB.inside(best.x, best.z, 60)) return null;
+  // face along the trail, whichever way along it goes downhill
+  const l = Math.hypot(best.vx, best.vz) || 1, ux = best.vx / l, uz = best.vz / l;
+  const down = ground(best.x + ux * 10, best.z + uz * 10) < ground(best.x - ux * 10, best.z - uz * 10) ? 1 : -1;
+  best.yaw = Math.atan2(ux * down, uz * down);
+  return best;
+}
+if (CB) {
+  const cv = $('tmap');
+  cv.addEventListener('click', ev => { const sp = mapSpot(ev); if (!sp) return; cbSpot = sp; respawn(); start(); if (sp.name) note('Dropped in on ' + sp.name); });
+  cv.addEventListener('mousemove', ev => { const sp = mapSpot(ev); cv.style.cursor = sp ? 'pointer' : 'default'; cv.title = sp ? 'Drop in here' + (sp.name ? ': ' + sp.name : '') : ''; });
+}
 function drawTrailMap() {
   const cv = $('tmap'); if (!cv || !CB) return;
   const d = CB.d, W = cv.width = 760, H = cv.height = Math.round(760 * d.nz / d.nx), k = W / ((d.nx - 1) * d.cell);
