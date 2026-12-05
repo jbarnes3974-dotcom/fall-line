@@ -262,9 +262,12 @@ let skier = null, state = 'loading', camFar = false;
 const camDir = new THREE.Vector3(0, 0, 1), camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 
 // on Crested Butte you start (and press R to return) at the top of the last lift you rode
+const newRun = () => ({ vert: 0, dist: 0, top: 0, t: 0, lastY: null });
+let cbRun = newRun(), cbDay = { runs: 0, vert: 0, dist: 0, top: 0 };
 let cbLift = CB ? Math.max(0, cbs.lifts.findIndex(l => /silver queen/i.test(l.L.name))) : 0;
 function respawn(z = START_Z, dx = 0) {
   if (chair) leaveChair();
+  if (CB) cbRun = newRun();
   runScore = 0; chain = 0;
   if ($('score')) { $('score').textContent = '0'; $('combo').textContent = ''; }
   if (CB) { const sp = CB.spawn(cbs.lifts[cbLift].L); skier.reset(sp.x, sp.z); }
@@ -285,11 +288,11 @@ function start() {
   state = 'ride'; last = performance.now(); document.body.classList.add('riding');
 }
 function togglePause() {
-  if (state === 'ride') { state = 'paused'; renderChallenges(); drawTrailMap(); $('pause').hidden = false; document.body.classList.remove('riding'); }
+  if (state === 'ride') { state = 'paused'; renderChallenges(); drawTrailMap(); if (CB) $('day').textContent = dayText(); $('pause').hidden = false; document.body.classList.remove('riding'); }
   else if (state === 'paused') start();
 }
 if (CB) {   // intro card for the real mountain
-  document.body.classList.add('cb');
+  document.body.classList.add('cb'); $('unit').textContent = 'mph';
   $('introTag').textContent = 'Crested Butte, Colorado: the real terrain, trails and lifts. To ride a lift, stop beside it at the bottom.';
   document.querySelector('#intro .sub').textContent = 'Terrain is from USGS elevation data, and trails, lifts and forest are from OpenStreetMap. You start at the top of Silver Queen. Ski to the bottom of any lift and stop beside it to ride up. Esc opens the trail map and lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. There is no terrain park here yet.';
   document.querySelector('#intro .more summary').textContent = 'Tricks, lifts and more';
@@ -338,7 +341,7 @@ let camRoll = 0;
 
 // window.__sim lets an automated test run the game faster than a slow machine can draw it
 const sim = (window.__sim = { mult: 1, fixed: 0 });
-window.__game = { get skier() { return skier; }, get crowd() { return crowd; }, sound, weather, course, CB, cbs, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
+window.__game = { get skier() { return skier; }, get cbRun() { return cbRun; }, get cbDay() { return cbDay; }, get crowd() { return crowd; }, sound, weather, course, CB, cbs, renderer, scene, camera, ...debug, ground, tick: dt => tick(dt) };
 
 // automatic quality: if frames run slow, draw fewer pixels (then cheaper shadows); if there's headroom, go back up
 const MAX_PR = Math.min(devicePixelRatio, 2);
@@ -503,7 +506,7 @@ function tick(dt) {
   weather.update(state === 'paused' ? 1 / 60 : dt, camera);
 
   // HUD
-  $('speed').textContent = Math.round(sp * 3.6);
+  $('speed').textContent = Math.round(sp * (CB ? 2.237 : 3.6));   // a US resort: mph
   const onRail = skier.mode === 'rail';
   $('balance').classList.toggle('on', onRail);
   if (onRail) { const b = clamp(-skier.bal, -1, 1); $('balance').firstChild.style.left = (50 + b * 50) + '%'; $('balance').firstChild.style.background = Math.abs(b) > 0.7 ? 'var(--rust)' : 'var(--mustard)'; }
@@ -516,8 +519,24 @@ function tick(dt) {
 }
 // ---------------------------------------------------------------- Crested Butte: lifts, boundary, HUD
 let cbNear = -1, cbLiftDist = 999, cbHudT = 0;
+function endRun() {   // called when you get on a lift: sum up the run you just skied
+  const r = cbRun; cbRun = newRun();
+  if (r.vert < 60 || r.dist < 300) return;
+  cbDay.runs++; cbDay.vert += r.vert; cbDay.dist += r.dist; cbDay.top = Math.max(cbDay.top, r.top);
+  const m = Math.floor(r.t / 60), s = String(Math.round(r.t % 60)).padStart(2, '0');
+  note(`Run ${cbDay.runs}: ${Math.round(r.vert * 3.281).toLocaleString()} vertical ft · ${(r.dist / 1609).toFixed(1)} mi · top ${Math.round(r.top * 2.237)} mph · ${m}:${s}`);
+}
+function dayText() {
+  return cbDay.runs ? `Today: ${cbDay.runs} run${cbDay.runs > 1 ? 's' : ''}, ${Math.round(cbDay.vert * 3.281).toLocaleString()} vertical ft, ${(cbDay.dist / 1609).toFixed(1)} mi, top speed ${Math.round(cbDay.top * 2.237)} mph.` : 'Ski down to any lift and ride it: your runs are tallied here.';
+}
 function cbLifts(dt) {
   if (chair) return;
+  // this run's stats, like a ski-tracking app: vertical, distance, top speed, time
+  if (skier.mode !== 'crash') {
+    const r = cbRun, y = skier.pos.y;
+    if (r.lastY != null && r.lastY > y) r.vert += r.lastY - y;
+    r.lastY = y; r.t += dt; r.dist += Math.hypot(skier.vel.x, skier.vel.z) * dt; r.top = Math.max(r.top, skier.speed);
+  }
   const p = skier.pos;
   // stop at the bottom terminal of any lift to ride it (the ride itself is skipped: they take 5-10 minutes)
   let near = -1;
@@ -547,6 +566,7 @@ function cbLifts(dt) {
 let chair = null;
 const _seat = new THREE.Vector3(), _hip = new THREE.Vector3(), _cq = new THREE.Quaternion();
 function boardChair(near) {
+  endRun();
   const l = cbs.lifts[near], loop = 2 * l.length;
   // the next chair to come round the bullwheel: move the lift on so it's right here
   let best = 0, wait = 1e9;
