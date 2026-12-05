@@ -22,6 +22,20 @@ export function buildCB(scene, R) {
 
   // per-vertex look, shared by both detail levels
   const groomC = new THREE.Color(0.97, 0.975, 1.0), softC = new THREE.Color(0.87, 0.9, 0.965), rockC = new THREE.Color(0.16, 0.16, 0.18), forestC = new THREE.Color(0.09, 0.13, 0.11), col = new THREE.Color();
+  // tree density for the far-away canopy tint: the 8 m forest map box-blurred over ~56 m, so from a distance the
+  // forest reads as stands thinning out at their edges instead of hard 8 m blocks (which looked like camouflage)
+  const FB = (() => {
+    const r = 3, a = new Float32Array(nx * nz), b = new Float32Array(nx * nz);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      let t = 0, n = 0; for (let q = Math.max(0, i - r); q <= Math.min(nx - 1, i + r); q++) { t += R.forest[j * nx + q]; n++; }
+      a[j * nx + i] = t / n / 255;
+    }
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      let t = 0, n = 0; for (let q = Math.max(0, j - r); q <= Math.min(nz - 1, j + r); q++) { t += a[q * nx + i]; n++; }
+      b[j * nx + i] = t / n;
+    }
+    return b;
+  })();
   function vertex(i, j, out, k, farLod) {
     const x = d.x0 + i * c, z = d.z0 + j * c, y = h(i, j), idx = j * nx + i;
     out.pos.set([x, y, z], k * 3);
@@ -36,7 +50,7 @@ export function buildCB(scene, R) {
     // under the canopy: a little shade up close; from far away (where only simple trees or none are drawn) the forest reads dark
     const f = R.forest[idx] / 255;
     if (f) col.multiplyScalar(1 - 0.1 * f);
-    out.can[k] = f;
+    out.can[k] = FB[idx];
     out.col.set([col.r, col.g, col.b], k * 3);
     out.uv.set([x / 6, z / 6], k * 2);
     // groomer corduroy runs down the fall line: the ridge coordinate is the position across it (slope averaged over ~48 m)
