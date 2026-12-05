@@ -193,7 +193,7 @@ export function buildCB(scene, R) {
     const on = [], jackets = [0xc8432b, 0x2f6fb5, 0x2a8a6a, 0xe0b341, 0x6b3fa0, 0x1d2433, 0xe6e1d6, 0xd0602a, 0x3aa0c8];
     for (let i = 0; i < count * 2; i++) { on.push(rnd() < 0.45); riders.setColorAt(i, new THREE.Color(jackets[Math.floor(rnd() * jackets.length)])); }
     liftGroup.add(chairs, riders);
-    lifts.push({ L, gauge: GAUGE, hang: HANG, length, at, yaw, side, chairs, riders, on, gap, speed, count, t: rnd() * 100, mid: L.bot.clone().lerp(L.top, 0.5) });
+    lifts.push({ L, gauge: GAUGE, hang: HANG, towers: sup.filter(s => !s.station).map(s => s.d), length, at, yaw, side, chairs, riders, on, gap, speed, count, t: rnd() * 100, mid: L.bot.clone().lerp(L.top, 0.5) });
   }
   const qUp = new THREE.Quaternion(), qDown = new THREE.Quaternion(), cp = new THREE.Vector3();
   function updateLifts(dt, cam) {

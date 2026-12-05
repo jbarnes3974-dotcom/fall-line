@@ -610,6 +610,9 @@ function rideChair(dt, inp) {
   c.ff += ((inp.up ? 14 : 4) - c.ff) * (1 - Math.exp(-3 * dt));
   l.t += dt * l.speed * (c.ff - 1);
   const s = (c.i * l.gap + l.t) % loop;
+  // passing a tower: the sheaves clunk and the chair rocks a little
+  if (c.lastS != null && s > c.lastS) for (const td of l.towers) if (c.lastS < td && s >= td) { sound.sheave(); c.rock = 1; }
+  c.lastS = s; c.rock = (c.rock || 0) * Math.exp(-2.2 * dt);
   if (inp.jump || s > l.length - 3) {   // at the top: off the chair and onto the snow
     if (liftT) return;
     liftT = 1; $('fade').classList.add('on');
@@ -660,6 +663,7 @@ function chairCamera(dt) {
   if (snapChairCamera) { camPos.copy(_cp); camLook.copy(_cl); snapChairCamera = false; }
   camPos.lerp(_cp, 1 - Math.exp(-6 * dt)); camLook.lerp(_cl, 1 - Math.exp(-6 * dt));
   camera.position.copy(camPos); camera.up.set(0, 1, 0); camera.lookAt(camLook);
+  camera.rotateZ(Math.sin(performance.now() / 170) * 0.025 * (chair.rock || 0));   // rocking after a tower
 }
 const DIFF_NAME = ['', 'Easier', 'More difficult', 'Most difficult', 'Expert', 'Extreme terrain'];
 const DIFF_ICON = ['', '<i class="dg"></i>', '<i class="db"></i>', '<i class="dk"></i>', '<i class="dk"></i><i class="dk"></i>', '<i class="dk"></i><i class="dk"></i>'];
