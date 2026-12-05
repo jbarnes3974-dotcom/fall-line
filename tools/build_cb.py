@@ -35,18 +35,19 @@ for w in root.iter('way'):
     refs = [nd.get('ref') for nd in w.findall('nd') if nd.get('ref') in nodes]
     if len(refs) >= 2: ways.append((tags, refs))
 
-pistes = [(t, r) for t, r in ways if t.get('piste:type') == 'downhill']
+pistes = [(t, r) for t, r in ways if t.get('piste:type') in ('downhill', 'snow_park')]
+parks = [(t, r) for t, r in ways if t.get('piste:type') == 'snow_park' and t.get('area') == 'yes' and r[0] == r[-1]]
 lifts = [(t, r) for t, r in ways if t.get('aerialway') in ('chair_lift', 'gondola', 'mixed_lift')]
 forest = [(t, r) for t, r in ways if (t.get('natural') == 'wood' or t.get('landuse') == 'forest') and r[0] == r[-1]]
 
-lat_all = [nodes[i][0] for _, r in pistes + lifts for i in r]
-lon_all = [nodes[i][1] for _, r in pistes + lifts for i in r]
+lat_all = [nodes[i][0] for t, r in pistes + lifts if t.get('piste:type') != 'snow_park' for i in r]
+lon_all = [nodes[i][1] for t, r in pistes + lifts if t.get('piste:type') != 'snow_park' for i in r]
 lat0, lon0 = (min(lat_all) + max(lat_all)) / 2, (min(lon_all) + max(lon_all)) / 2
 MX, MZ = 111320.0 * math.cos(math.radians(lat0)), 110540.0
 def local(lat, lon): return ((lon - lon0) * MX, -(lat - lat0) * MZ)
 def geo(x, z): return (lat0 - z / MZ, lon0 + x / MX)
 
-pts = np.array([local(nodes[i][0], nodes[i][1]) for _, r in pistes + lifts for i in r])
+pts = np.array([local(nodes[i][0], nodes[i][1]) for t, r in pistes + lifts if t.get('piste:type') != 'snow_park' for i in r])
 pad = 450.0
 X0, Z0 = math.floor((pts[:, 0].min() - pad) / DETAIL_CELL) * DETAIL_CELL, math.floor((pts[:, 1].min() - pad) / DETAIL_CELL) * DETAIL_CELL
 X1, Z1 = math.ceil((pts[:, 0].max() + pad) / DETAIL_CELL) * DETAIL_CELL, math.ceil((pts[:, 1].max() + pad) / DETAIL_CELL) * DETAIL_CELL
@@ -147,7 +148,7 @@ for t, r in pistes:
             dsub = diff[j0:j1, i0:i1]; dsub[m & ((dsub == 0) | (dsub > d))] = d
     else:
         paint_line(path, WIDTH[d], d, groomed)
-    piste_out.append({'name': name, 'd': d, 'area': t.get('area') == 'yes', 'groomed': not back,
+    piste_out.append({'name': name, 'd': d, 'area': t.get('area') == 'yes', 'groomed': not back, 'park': t.get('piste:type') == 'snow_park',
                       'p': [[round(x, 1), round(z, 1)] for x, z in path]})
 
 # ------------------------------------------------------------------ forest raster
@@ -241,6 +242,7 @@ meta = {'name': 'Crested Butte', 'origin': [lat0, lon0], 'detail': {'x0': X0, 'z
         'back': {'x0': -BH, 'z0': -BH, 'nx': len(bxs), 'nz': len(bzs), 'cell': BACK_CELL, 'bmin': bmin},
         'offsets': {'height': offs[0], 'piste': offs[1], 'forest': offs[2], 'back': offs[3], 'backForest': offs[4]},
         'pistes': piste_out, 'lifts': lift_out, 'buildings': build_out,
+        'parks': [{'name': t.get('name') or 'Terrain park', 'p': [[round(x, 1), round(z, 1)] for x, z in [local(nodes[i][0], nodes[i][1]) for i in r[:-1]]]} for t, r in parks],
         'credits': 'Elevation: USGS 3DEP via AWS Terrain Tiles. Trails, lifts, forest and buildings: © OpenStreetMap contributors (ODbL).'}
 json.dump(meta, open(os.path.join(OUT, 'cb.json'), 'w'), separators=(',', ':'))
 print('wrote', o, 'bytes of rasters,', len(piste_out), 'pistes,', len(lift_out), 'lifts')

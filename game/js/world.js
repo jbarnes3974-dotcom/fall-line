@@ -81,6 +81,9 @@ function terrainHeight(x, z) {
   return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
 }
 
+// the snow under any park feature: the practice hill's heightfield, or the real mountain
+const baseH = (x, z) => CB ? CB.ground(x, z) : terrainHeight(x, z);
+
 // ---------- park jumps (tabletops)
 // Each jump is a takeoff ramp, a flat table, a rounded knuckle and a landing slope steeper than the hill.
 // Sizes were picked by simulating flights so that a wide band of approach speeds lands on the landing
@@ -93,12 +96,16 @@ const SIZES = {
   L: { H: 2.0, alpha: 16, D: 5.5, land: 24, W: 9 },
 };
 const PARK_SLOPE = 0.30, KNUCKLE = 1.5;
-function addKicker(z, off, size) {
-  const S = SIZES[size], cx = runCenter(z) + off, e = 2;
-  const dirx = (runCenter(z + e) - runCenter(z - e)) / (2 * e), len = Math.hypot(dirx, 1);
-  const ta = Math.tan(S.alpha * D2R), r = Math.tan(S.land * D2R) - PARK_SLOPE;
+function addKickerAt(x, z, ux, uz, size, slope) {
+  // the landing is cut steeper than the hill it sits on, by the same angle whatever that hill's pitch
+  const S = SIZES[size], ta = Math.tan(S.alpha * D2R), r = Math.tan(S.land * D2R) - slope;
   const Lt = 2 * S.H / ta, Ll = S.H / r + KNUCKLE / 2;
-  kickers.push({ x: cx, z, ux: dirx / len, uz: 1 / len, size, ...S, ta, r, Lt, Ll, L: Lt + S.D + Ll });
+  const k = { x, z, ux, uz, size, ...S, ta, r, Lt, Ll, L: Lt + S.D + Ll };
+  kickers.push(k); return k;
+}
+function addKicker(z, off, size) {
+  const e = 2, dirx = (runCenter(z + e) - runCenter(z - e)) / (2 * e), len = Math.hypot(dirx, 1);
+  addKickerAt(runCenter(z) + off, z, dirx / len, 1 / len, size, PARK_SLOPE);
 }
 const D2R = Math.PI / 180;
 // three lanes: smalls on the left, mediums on the right, the large jump in the middle at the end
@@ -138,32 +145,73 @@ function kickerAt(x, z) {
 }
 // which jump (if any) a point is on or just past, for landing feedback
 export function jumpInfo(x, z) {
-  if (CB) return null;
   for (const k of kickers) {
     const [u, v] = kickerLocal(k, x, z);
     if (Math.abs(v) <= k.W / 2 + 3 && u >= -2 && u <= k.L + 25) return { k, u, zone: jumpZone(k, u) };
   }
   return null;
 }
-export const onKicker = (x, z) => { if (CB) return false; const k = kickerAt(x, z); return !!k && k[1] <= k[0].Lt + 0.5; };
+export const onKicker = (x, z) => { const k = kickerAt(x, z); return !!k && k[1] <= k[0].Lt + 0.5; };
 
 // ---------- jibs: a ride-on box and a rail in the middle lane
 // Real park features: boxes ~0.5 m wide, rails a ~5 cm tube, both 0.4-0.6 m off the snow, with a snow
 // on-ramp built up to the start so you can ride straight on. They run parallel to the slope.
 export const jibs = [];
 export const JIB_RAMP = 2.6;
-function addJib(z, off, type, len, h) {
-  const cx = runCenter(z) + off, e = 2;
-  const dirx = (runCenter(z + e) - runCenter(z - e)) / (2 * e), l = Math.hypot(dirx, 1);
-  const ux = dirx / l, uz = 1 / l;
-  const y0 = terrainHeight(cx, z) + h, x1 = cx + ux * len, z1 = z + uz * len, y1 = terrainHeight(x1, z1) + h;
+function addJibAt(cx, z, ux, uz, type, len, h) {
+  const y0 = baseH(cx, z) + h, x1 = cx + ux * len, z1 = z + uz * len, y1 = baseH(x1, z1) + h;
   const d = new THREE.Vector3(x1 - cx, y1 - y0, z1 - z).normalize();
-  jibs.push({ type, x: cx, z, ux, uz, len, h, y0, y1, dir: d, half: type === 'box' ? 0.25 : 0.03, name: type === 'box' ? 'box' : 'rail' });
+  const j = { type, x: cx, z, ux, uz, len, h, y0, y1, dir: d, half: type === 'box' ? 0.25 : 0.03, name: type === 'box' ? 'box' : 'rail' };
+  jibs.push(j); return j;
+}
+function addJib(z, off, type, len, h) {
+  const e = 2, dirx = (runCenter(z + e) - runCenter(z - e)) / (2 * e), l = Math.hypot(dirx, 1);
+  addJibAt(runCenter(z) + off, z, dirx / l, 1 / l, type, len, h);
 }
 addJib(492, 0, 'box', 8, 0.45);
 addJib(606, 0, 'rail', 9, 0.55);
 addJib(712, 0, 'box', 12, 0.45);
-if (CB) { kickers.length = 0; jibs.length = 0; }   // no park on the real mountain (yet)
+// ---------- the real mountain's terrain parks: OSM gives each park's outline; the features are laid out
+// down its fall line in one or two lanes (the real park's exact layout changes every season anyway)
+export const parkStarts = [];
+if (CB) {
+  kickers.length = 0; jibs.length = 0;
+  const inPoly = (p, x, z) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < (p[j][0] - p[i][0]) * (z - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
+  const n = new THREE.Vector3();
+  for (const P of CB.meta.parks || []) {
+    const poly = P.p, cx = poly.reduce((a, q) => a + q[0], 0) / poly.length, cz = poly.reduce((a, q) => a + q[1], 0) / poly.length;
+    // the fall line, averaged over the park
+    let fx = 0, fz = 0;
+    for (const q of [...poly, [cx, cz]]) { CB.normal((q[0] + cx) / 2, (q[1] + cz) / 2, n); fx += n.x; fz += n.z; }
+    const fl = Math.hypot(fx, fz) || 1, ux = fx / fl, uz = fz / fl;
+    const us = poly.map(q => (q[0] - cx) * ux + (q[1] - cz) * uz), vs = poly.map(q => -(q[0] - cx) * uz + (q[1] - cz) * ux);
+    const u0 = Math.min(...us), u1 = Math.max(...us), width = Math.max(...vs) - Math.min(...vs), vmid = (Math.max(...vs) + Math.min(...vs)) / 2;
+    const jibOnly = /jib/i.test(P.name), small = /progression/i.test(P.name);
+    const lanes = width > 34 ? [-9, 9] : [0];
+    const at = (u, v) => [cx + u * ux - (vmid + v) * uz, cz + u * uz + (vmid + v) * ux];
+    const fits = (u, v, len, w) => { for (const du of [0, len]) for (const dv of [-w / 2 - 2, w / 2 + 2]) { const [x, z] = at(u + du, v + dv); if (!inPoly(poly, x, z)) return false; } return true; };
+    const slopeAt = (u, v) => { const [x, z] = at(u, v), [x2, z2] = at(u + 20, v); return (CB.ground(x, z) - CB.ground(x2, z2)) / 20; };
+    let placed = 0;
+    lanes.forEach((v, li) => {
+      let u = u0 + 22, i = li;
+      while (u < u1 - 10) {
+        const sl = slopeAt(u, v);
+        // what goes here: jib park = boxes and rails; progression = small jumps and boxes; main park = medium and large jumps, rails between
+        const kind = jibOnly ? (i % 2 ? 'rail' : 'box') : small ? (i % 2 ? 'box' : 'S') : (i % 3 === 2 ? 'rail' : li ? 'L' : 'M');
+        const isJump = kind.length === 1;
+        const len = isJump ? (() => { const S = SIZES[kind], r = Math.tan(S.land * D2R) - sl; return 2 * S.H / Math.tan(S.alpha * D2R) + S.D + S.H / Math.max(0.05, r) + KNUCKLE / 2; })() : kind === 'rail' ? 9 : 10;
+        const w = isJump ? SIZES[kind].W : 2;
+        if (sl > 0.08 && sl < 0.36 && fits(u, v, len + (isJump ? 0 : 3), w)) {
+          const [x, z] = at(u, v);
+          if (isJump) addKickerAt(x, z, ux, uz, kind, Math.max(0.05, sl));
+          else addJibAt(x, z, ux, uz, kind, len, kind === 'box' ? 0.45 : 0.55);
+          if (!placed++) { const [sx, sz] = at(u - 26, 0); parkStarts.push({ name: P.name, x: sx, z: sz, yaw: Math.atan2(ux, uz) }); }
+          u += len + (isJump ? 28 : 22); i++;
+        } else u += 6;
+      }
+    });
+  }
+}
 export function jibLocal(j, x, z) {
   const rx = x - j.x, rz = z - j.z;
   return [rx * j.ux + rz * j.uz, -rx * j.uz + rz * j.ux];
@@ -205,7 +253,10 @@ export function powderAt(x, z) {
   return smooth(RUN_HALF - 1, RUN_HALF + 7, ad);
 }
 export function ground(x, z) {
-  if (CB) return CB.ground(x, z);
+  if (CB) {   // the real mountain, plus its park features
+    const k = kickerAt(x, z), r = k ? null : rampAt(x, z);
+    return CB.ground(x, z) + (k ? jumpShape(k[0], k[1])[0] : 0) + (r ? r[0] : 0);
+  }
   const k = kickerAt(x, z);
   const r = k ? null : rampAt(x, z);
   const m = k ? null : mogulAt(x, z);
@@ -213,7 +264,15 @@ export function ground(x, z) {
 }
 const _n = new THREE.Vector3();
 export function normal(x, z, out = _n) {
-  if (CB) return CB.normal(x, z, out);
+  if (CB) {
+    CB.normal(x, z, out);
+    const k = kickerAt(x, z), r = k ? null : rampAt(x, z);
+    if (!k && !r) return out;
+    let gx = -out.x / out.y, gz = -out.z / out.y;
+    if (k) { const d = jumpShape(k[0], k[1])[1]; gx += d * k[0].ux; gz += d * k[0].uz; }
+    else { gx += r[1] * r[2].ux; gz += r[1] * r[2].uz; }
+    return out.set(-gx, 1, -gz).normalize();
+  }
   const e = 0.6;
   let gx = (terrainHeight(x + e, z) - terrainHeight(x - e, z)) / (2 * e);
   let gz = (terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
@@ -384,7 +443,7 @@ function buildKickers() {
   for (const k of kickers) {
     const P = (u, v, top) => {
       const x = k.x + u * k.ux - v * k.uz, z = k.z + u * k.uz + v * k.ux;
-      return [x, terrainHeight(x, z) + (top ? jumpShape(k, u)[0] : -0.6), z];
+      return [x, baseH(x, z) + (top ? jumpShape(k, u)[0] : -0.6), z];
     };
     // sample densely on the curved parts
     const us = [];
@@ -553,7 +612,7 @@ function buildJibs() {
     }
     // snow on-ramp
     const rg = new THREE.BufferGeometry(), P = [];
-    const corner = (u, v, up) => { const x = j.x + u * j.ux - v * j.uz, z = j.z + u * j.uz + v * j.ux; return [x, terrainHeight(x, z) + (up ? j.h * 0.92 * (u + JIB_RAMP) / JIB_RAMP : -0.2), z]; };
+    const corner = (u, v, up) => { const x = j.x + u * j.ux - v * j.uz, z = j.z + u * j.uz + v * j.ux; return [x, baseH(x, z) + (up ? j.h * 0.92 * (u + JIB_RAMP) / JIB_RAMP : -0.2), z]; };
     const A = corner(-JIB_RAMP, -0.9, 1), B = corner(-JIB_RAMP, 0.9, 1), C = corner(0, -0.9, 1), D = corner(0, 0.9, 1), C0 = corner(0, -0.9, 0), D0 = corner(0, 0.9, 0);
     P.push(...A, ...C, ...B, ...B, ...C, ...D, ...C0, ...C, ...A, ...D0, ...B, ...D, ...C0, ...D0, ...C, ...C, ...D0, ...D);
     rg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); rg.computeVertexNormals();
@@ -570,7 +629,7 @@ function buildMoguls(mat) {
   for (let j = 0; j < nz; j++) for (let i = 0; i < nv; i++) {
     const z = M.z0 - 1 + j * step, x = runCenter(z) + M.v0 - 1 + i * step, k = j * nv + i;
     const m = mogulAt(x, z);
-    pos.set([x, terrainHeight(x, z) + (m ? m[0] : 0), z], k * 3);
+    pos.set([x, baseH(x, z) + (m ? m[0] : 0), z], k * 3);
     const shade = m ? 1 - 0.05 * (1 - m[0] / M.A) : 1;    // scraped troughs read a touch greyer
     col.set([0.95 * shade, 0.96 * shade, 0.99 * shade], k * 3);
     uv.set([x / 6, z / 6], k * 2);
@@ -592,6 +651,8 @@ function buildMoguls(mat) {
 
 export const debug = { kickers, runCenter, jibs };
 export { terrainHeight, smooth, fbm, X0, X1, Z0, Z1 };
+// the park features alone, for the real mountain (cbscene.js builds everything else there)
+export function buildPark(scene) { if (kickers.length || jibs.length) scene.add(buildKickers(), buildJibs()); }
 export function buildWorld(scene) {
   if (CB) return;   // cbscene.js builds the real mountain
   const terrain = buildTerrain();

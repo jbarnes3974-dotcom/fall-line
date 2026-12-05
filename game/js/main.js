@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildWorld, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug, LIFT_X, PARK_Z0, MOGULS, CB } from './world.js';
+import { buildWorld, buildPark, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug, LIFT_X, PARK_Z0, MOGULS, CB, parkStarts } from './world.js';
 import { buildCB } from './cbscene.js';
 import { Skier } from './skier.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
@@ -50,6 +50,7 @@ scene.add(sun, sun.target);
 buildWorld(scene);
 // the real mountain (?map=cb) or the practice hill with its park, course and other skiers
 const cbs = CB ? buildCB(scene, CB) : null;
+if (CB) buildPark(scene);
 const props = CB ? null : buildProps(scene);
 const course = CB ? null : buildCourse(scene);
 const weather = new Weather({ scene, sky, sun, hemi, renderer, far: CB ? 9000 : 2600 });
@@ -270,7 +271,8 @@ function respawn(z = START_Z, dx = 0) {
   if (CB) cbRun = newRun();
   runScore = 0; chain = 0;
   if ($('score')) { $('score').textContent = '0'; $('combo').textContent = ''; }
-  if (CB) { const sp = CB.spawn(cbs.lifts[cbLift].L); skier.reset(sp.x, sp.z); }
+  if (CB && cbPark >= 0) { const p = parkStarts[cbPark]; skier.reset(p.x, p.z, p.yaw); }
+  else if (CB) { const sp = CB.spawn(cbs.lifts[cbLift].L); skier.reset(sp.x, sp.z); }
   else skier.reset(runCenter(z) + dx, z);
   lastTrack = null;
   course?.reset(); challenges.resetRun(); $('race').classList.remove('on');
@@ -310,10 +312,15 @@ if (CB) {   // drop-in points on the real mountain: the top of every chairlift
   const box = document.querySelector('.drop:not(.wx)');
   box.innerHTML = '<span>Top of</span>';
   cbs.lifts.forEach((l, i) => { const b = document.createElement('button'); b.textContent = l.L.name.replace(/ Express$/, ''); b.dataset.i = i; box.appendChild(b); });
+  if (parkStarts.length) {   // and the terrain parks
+    const s = document.createElement('span'); s.textContent = 'Terrain parks'; box.appendChild(s);
+    parkStarts.forEach((p, i) => { const b = document.createElement('button'); b.textContent = p.name.replace(/ (Terrain|Progression|Jib) Park$/, '').replace(/^L[.] /, 'Lower '); b.dataset.park = i; box.appendChild(b); });
+  }
 }
+let cbPark = -1;
 for (const b of document.querySelectorAll('.drop:not(.wx) button')) b.addEventListener('click', () => {
   if (!skier) return;
-  if (CB) { cbLift = +b.dataset.i; respawn(); } else respawn(...DROPS[b.dataset.z]);
+  if (CB) { cbPark = b.dataset.park != null ? +b.dataset.park : -1; if (cbPark < 0) cbLift = +b.dataset.i; respawn(); cbPark = -1; } else respawn(...DROPS[b.dataset.z]);
   start();
 });
 
@@ -654,7 +661,7 @@ function drawTrailMap() {
   const P = (x, z) => [(x - d.x0) * k, (z - d.z0) * k];
   const col = { 1: '#2f9a55', 2: '#2f5fa8', 3: '#1b1b1b', 4: '#1b1b1b', 5: '#b4442a' };
   for (const pi of CB.meta.pistes) {
-    g.strokeStyle = col[pi.d] || '#2f5fa8'; g.fillStyle = g.strokeStyle; g.globalAlpha = pi.area ? 0.22 : 0.85;
+    g.strokeStyle = pi.park ? '#e07a1f' : col[pi.d] || '#2f5fa8'; g.fillStyle = g.strokeStyle; g.globalAlpha = pi.area ? 0.22 : 0.85;
     g.lineWidth = pi.groomed ? 2.2 : 1.4; g.setLineDash(pi.groomed ? [] : [4, 3]);
     g.beginPath(); pi.p.forEach(([x, z], i) => { const [a, b] = P(x, z); i ? g.lineTo(a, b) : g.moveTo(a, b); });
     pi.area ? g.fill() : g.stroke();
@@ -690,7 +697,7 @@ function cbHud(dt) {
     const dist = ld < 1000 ? Math.round(ld / 10) * 10 + ' m' : (ld / 1000).toFixed(1) + ' km';
     to = `<br><span class="lift"><i style="transform:rotate(${deg}deg)">↑</i> ${lift.L.name.replace(/ (Express|Lift|Chair)$/i, '')} lift · ${dist}</span>`;
   }
-  $('altline').innerHTML = (t ? `${DIFF_ICON[t.d]} <b>${t.name}</b> · ` : '') + `${ft.toLocaleString()} ft` + to;
+  $('altline').innerHTML = (t ? `${t.park ? '<i class="dp"></i>' : DIFF_ICON[t.d]} <b>${t.name}</b> · ` : '') + `${ft.toLocaleString()} ft` + to;
 }
 
 requestAnimationFrame(frame);
