@@ -48,6 +48,21 @@ class Rig {
     const q = _q.setFromEuler(_e.set(x, y, z, 'YXZ'));
     r.bone.quaternion.copy(r.L).multiply(r.Wi).multiply(q).multiply(r.W);
   }
+  // turn a hand so its pole points along dir (character space), blended by w: the poles are rigid in the
+  // hands, so this is how a pole tip is put on the snow
+  aimPole(s, dir, w) {
+    const h = this.b['hand_' + s]; if (!h || w <= 0.001) return;
+    this.root.updateMatrixWorld(true);
+    const rootInv = this.root.getWorldQuaternion(_qa).invert();
+    const Qh = _qb.copy(rootInv).multiply(h.bone.getWorldQuaternion(_qc));                 // hand, character space
+    const cur = _va.copy(POLE_REST[s]).applyQuaternion(_qc.copy(Qh).multiply(h.Wi));         // where the pole points now
+    const want = _vb.copy(cur).lerp(dir, w).normalize();
+    const turn = new THREE.Quaternion().setFromUnitVectors(cur, want);
+    const Qp = rootInv.clone().multiply(h.bone.parent.getWorldQuaternion(new THREE.Quaternion()));   // parent, character space
+    h.bone.quaternion.copy(Qp.invert().multiply(turn.multiply(Qh)));
+  }
+  // a bone's position in character space
+  pos(name) { this.root.updateMatrixWorld(true); return this.root.worldToLocal(this.b[name].bone.getWorldPosition(V())); }
   ankleMid() {
     this.root.updateMatrixWorld(true);
     const a = this.b.foot_L.bone.getWorldPosition(V()), c = this.b.foot_R.bone.getWorldPosition(V());
@@ -55,6 +70,33 @@ class Rig {
   }
 }
 const _q = new THREE.Quaternion(), _e = new THREE.Euler();
+
+// Double poling, one cycle (phase 0-1, ~0.9 s): reach and plant beside the boot toes, crunch the trunk
+// down over the poles and drive the hands down past the hips, follow through with straight arms and the
+// poles trailing off the snow, then rise and swing the hands back up. Per key: phase, upper arm swing
+// (+ back), elbow bend, extra trunk lean (degrees), knee flex, and the pole tip: [z along the ski, y]
+// while planted, or a direction for the free pole.
+const POLE_KEYS = [
+  { ph: 0.00, ua: -1.15, fa: -1.00, lean: 6, knee: 0.00, tip: [0.10, 0.02] },
+  { ph: 0.14, ua: -0.62, fa: -0.85, lean: 26, knee: 0.10, tip: [-0.32, 0.02] },
+  { ph: 0.30, ua: -0.02, fa: -0.42, lean: 44, knee: 0.16, tip: [-0.85, 0.02] },
+  { ph: 0.42, ua: 0.42, fa: -0.10, lean: 42, knee: 0.12, dir: [-1, -0.32] },
+  { ph: 0.56, ua: 0.50, fa: -0.12, lean: 30, knee: 0.06, dir: [-1, -0.6] },
+  { ph: 0.76, ua: -0.35, fa: -0.55, lean: 14, knee: 0.00, dir: [-0.5, -1] },
+  { ph: 0.92, ua: -1.05, fa: -0.95, lean: 7, knee: 0.00, dir: [-0.12, -1] },
+  { ph: 1.00, ua: -1.15, fa: -1.00, lean: 6, knee: 0.00, tip: [0.10, 0.02] },
+];
+function poleKey(ph) {
+  let i = 0; while (i < POLE_KEYS.length - 2 && POLE_KEYS[i + 1].ph <= ph) i++;
+  const a = POLE_KEYS[i], b = POLE_KEYS[i + 1], u = (ph - a.ph) / (b.ph - a.ph), e = u * u * (3 - 2 * u);
+  const L = (x, y) => x + (y - x) * e;
+  return { ua: L(a.ua, b.ua), fa: L(a.fa, b.fa), lean: L(a.lean, b.lean), knee: L(a.knee, b.knee),
+    tip: a.tip && b.tip ? [L(a.tip[0], b.tip[0]), L(a.tip[1], b.tip[1])] : null,
+    dir: a.tip && b.tip ? null : [L((a.dir || [-0.2, -1])[0], (b.dir || [-0.2, -1])[0]), L((a.dir || [-0.2, -1])[1], (b.dir || [-0.2, -1])[1])] };
+}
+// the pole shafts as modelled (character space, glTF axes): down, back and a little out from the grip
+const POLE_REST = { L: new THREE.Vector3(0.2, -0.93, -0.30).normalize(), R: new THREE.Vector3(-0.2, -0.93, -0.30).normalize() };
+const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion(), _va = new THREE.Vector3(), _vb = new THREE.Vector3();
 
 // vertical reach of a leg for a given knee bend a (thigh forward a, shin back b, both tilted by t)
 const shinFor = a => Math.asin(clamp(Math.sin(a) * 0.95, -1, 1));
@@ -519,7 +561,7 @@ export class Skier {
   pose() {
     const p = this.p, R = this.rig, t = this.t;
     const turnDip = Math.abs(p.lean) * 0.15;                         // sink low through the turn, rise between turns
-    const c = clamp(p.crouch + p.comp * 0.75 + turnDip + (p.rise || 0) * 0.5, 0, 1);
+    const c = clamp(p.crouch + p.comp * 0.75 + turnDip + (p.rise || 0) * 0.5 + p.pole * poleKey(this.poleT % 1).knee, 0, 1);
     const idle = p.idle || 0;
     const bump = (x, a, b) => clamp(Math.min((x - a) / 0.04, (b - x) / 0.04), 0, 1);   // 0-1 window with soft edges
     const goggles = idle * bump((t % 9) / 9, 0.55, 0.7);      // every so often, push the goggles up a bit
@@ -531,7 +573,7 @@ export class Skier {
     const breathe = Math.sin(t * 1.7) * 0.025 * (1 - Math.min(1, this.speed / 4));
     const stride = Math.sin(this.strideT * Math.PI);                // +1 left leg pushing, -1 right leg
     const plantPh = (this.poleT % 1);
-    const polePush = p.pole * (plantPh < 0.4 ? Math.sin(plantPh / 0.4 * Math.PI) : 0);
+    const PK = poleKey(plantPh), pw = p.pole;                          // the double-pole pose, weighted in
 
     // both skis stay on the snow when you lean: the inside leg bends more, the outside leg extends
     const tilt = Math.tan(clamp(Math.abs(p.lean), 0, 1.0)) * STANCE * (1 - p.air);
@@ -542,7 +584,7 @@ export class Skier {
       legBend[s] = Math.abs(p.lean) > 0.01 ? bendForReach(base + (inside ? -tilt : tilt), upright) : a;
     }
 
-    R.set('hips', upright + polePush * 0.1, -p.brakeYaw * 0.35 + p.skate * stride * 0.12, counter * 0.6 + p.skate * stride * 0.08 + idle * 0.05 * Math.sin(t * 0.5));
+    R.set('hips', upright + pw * PK.lean * D2R * 0.25, -p.brakeYaw * 0.35 + p.skate * stride * 0.12, counter * 0.6 + p.skate * stride * 0.08 + idle * 0.05 * Math.sin(t * 0.5));
     for (const s of ['L', 'R']) {
       const side = s === 'L' ? 1 : -1;
       const al = legBend[s];
@@ -558,7 +600,7 @@ export class Skier {
     }
 
     // upper body: leans forward, rocks with speed changes, twists to look where you're going
-    const lean = (30 + 16 * c + 16 * p.tuck - 14 * p.grab + 25 * polePush) * D2R - clamp(p.accel * 0.015, -0.12, 0.12);
+    const lean = (30 + 16 * c + 16 * p.tuck - 14 * p.grab + pw * (PK.lean - 6)) * D2R - clamp(p.accel * 0.015, -0.12, 0.12);
     const lookSide = this.lastSteerSign || 1;
     const look = p.look * lookSide;                                  // riding backwards: look over your shoulder
     const turnLook = this.steer * 0.28 * (1 - p.air) * (this.switch ? 0 : 1);
@@ -574,13 +616,14 @@ export class Skier {
       const grabArm = p.grab * (this.grabSide(s) ? 1 : 0);
       const sway = Math.sin(t * 1.9 + side) * 0.04 + (inside ? -1 : 1) * Math.abs(p.lean) * 0.25;
       const swing = -p.skate * stride * side * 0.55;                // arms swing against the legs
-      const poleArm = p.pole * (plantPh < 0.4 ? -0.9 + polePush * 1.6 : -0.9 + (plantPh - 0.4) / 0.6 * 0.2);
+      // poling: the keyed arm swing, measured against the trunk (which is leaning forward)
+      const poleArm = pw * (PK.ua + (PK.lean - 6) * D2R * 0.6);
       const g = s === 'R' ? goggles : 0, tp = s === 'L' ? tap : 0;
       const fwd = (-(30 + 18 * p.tuck + 22 * plant) * D2R + swing) * (1 - p.pole) + poleArm - sway * 0.3 - g * 1.0 - tp * 0.35;
-      const out = side * ((20 - 8 * p.tuck + 45 * p.spread) * D2R + sway);
+      const out = side * ((20 - 8 * p.tuck + 45 * p.spread - 13 * pw) * D2R + sway);
       R.set('clavicle_' + s, 0, 0, side * (p.spread * 0.15));
       R.set('upperarm_' + s, fwd * (1 - grabArm) - grabArm * 0.55, 0, out * (1 - grabArm) + side * grabArm * (this.grabType === 'Tail' ? 0.25 : -0.1));
-      R.set('forearm_' + s, (-(30 + 52 * p.tuck - 25 * plant) * D2R * (1 - p.pole) - p.pole * 0.25) * (1 - grabArm) - grabArm * 0.1 - g * 2.1 + tp * 0.3, 0, -side * 0.1 * p.tuck);
+      R.set('forearm_' + s, (-(30 + 52 * p.tuck - 25 * plant) * D2R * (1 - pw) + pw * PK.fa) * (1 - grabArm) - grabArm * 0.1 - g * 2.1 + tp * 0.3, 0, -side * 0.1 * p.tuck);
       R.set('hand_' + s, (12 + 10 * plant) * D2R + g * 2.4, 0, 0);
     }
     if (p.wobble > 0.02) {    // arms windmill after a sketchy landing
@@ -614,6 +657,23 @@ export class Skier {
     // keep the boots on the skis' contact plane while the legs fold (fully on the ground, partly in the air)
     const mid = R.ankleMid(), stick = 1 - p.air * 0.75;
     this.model.position.set(0, (R.restAnkle.y - mid.y) * stick, (R.restAnkle.z - mid.z) * stick);
+    // poling: point each pole at its tip on the snow beside the boot (or along its swing when it's off the snow)
+    if (pw > 0.01 && p.crash < 0.01 && p.wobble < 0.02) {
+      for (const sd of ['L', 'R']) {
+        const side = sd === 'L' ? 1 : -1;
+        if (PK.tip) {
+          const g = R.pos('hand_' + sd);
+          // the model's feet sit at its origin, lifted by the offset above; the tip goes in just outside the ski
+          _vb.set(side * 0.34, PK.tip[1] - this.model.position.y, PK.tip[0] - this.model.position.z).sub(g).normalize();
+        } else _vb.set(side * 0.12, PK.dir[1], PK.dir[0]).normalize();
+        R.aimPole(sd, _vb.clone(), pw);
+      }
+    } else if (p.skate > 0.01 && p.crash < 0.01) {   // skating: poles angled back along the stride, tips near the snow
+      for (const sd of ['L', 'R']) {
+        const side = sd === 'L' ? 1 : -1, sw = -stride * side;   // + while this arm swings forward
+        R.aimPole(sd, _vb.set(side * 0.14, -1, -0.35 - 0.3 * sw).normalize().clone(), p.skate * 0.9);
+      }
+    }
   }
 
   grabSide(s) {
