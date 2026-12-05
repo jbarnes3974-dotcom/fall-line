@@ -290,11 +290,12 @@ function togglePause() {
 }
 if (CB) {   // intro card for the real mountain
   document.body.classList.add('cb');
-  document.querySelector('#intro header p').textContent = 'Crested Butte, Colorado. Real terrain, trails and lifts. Beta.';
-  document.querySelector('#intro .sub').textContent = 'Terrain from USGS elevation data; trails, lifts and forest from OpenStreetMap. You start at the top of Silver Queen. Ski to the bottom of any lift and stop beside it to ride up; Esc lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. Other skiers follow the groomed trails. No terrain park here yet.';
-  $('mode').textContent = '← Back to the practice hill'; $('mode').href = '?';
+  $('introTag').textContent = 'Crested Butte, Colorado: the real terrain, trails and lifts. To ride a lift, stop beside it at the bottom.';
+  document.querySelector('#intro .sub').textContent = 'Terrain is from USGS elevation data, and trails, lifts and forest are from OpenStreetMap. You start at the top of Silver Queen. Ski to the bottom of any lift and stop beside it to ride up. Esc opens the trail map and lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. There is no terrain park here yet.';
+  document.querySelector('#intro .more summary').textContent = 'Tricks, lifts and more';
   document.title = 'Fall Line: Crested Butte (beta)';
 }
+$(CB ? 'mapCB' : 'mapPractice').classList.add('on');
 $('go').addEventListener('click', start);
 $('resume').addEventListener('click', start);
 // drop-in points: skip straight to a part of the hill

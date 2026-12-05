@@ -84,6 +84,9 @@ button:disabled{background:#8b8f99;cursor:progress}
 .keys{font-size:13px;gap:4px 12px;margin-bottom:12px}.sub{display:none}#go{position:sticky;bottom:0}.card{max-height:calc(100vh - 20px)}#intro{padding:10px max(3vw,10px)}}
 @media(prefers-reduced-motion:reduce){#callout,#fade{transition:none}#callout.pop b{animation:none}}
 .lift{opacity:.85}.lift i{display:inline-block;font-style:normal;font-weight:700;width:1em;text-align:center}
+.maps{display:flex;gap:6px;margin:0 0 14px}.maps a{flex:1;text-align:center;padding:9px 6px;border-radius:6px;background:rgba(30,42,70,.1);color:var(--navy,#1e2a46);text-decoration:none;font-weight:700;line-height:1.15}.maps a small{display:block;font-weight:500;font-size:11px;opacity:.75}.maps a.on{background:#1e2a46;color:#f2e6c9}
+.more{margin-top:12px}.more summary{cursor:pointer;font-weight:700;padding:4px 0}.more .sub{margin-top:8px}
+.cb .park{display:none}
 </style>
 </head>
 <body>
@@ -106,31 +109,34 @@ button:disabled{background:#8b8f99;cursor:progress}
 
 <div id="intro">
   <div class="card">
-    <header><h1 class="big">Fall Line</h1><p>Movement test on a practice hill. Crested Butte comes next.</p></header>
+    <header><h1 class="big">Fall Line</h1><p id="introTag">A skiing game. Carve, jump, race the gates.</p></header>
     <div class="body">
+      <nav class="maps"><a href="?" id="mapPractice">Practice hill</a><a href="?map=cb" id="mapCB">Crested Butte <small>real mountain · beta</small></a></nav>
       <dl class="keys">
-        <dt><kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd></dt><dd>Carve left and right (works on the jumps too)</dd>
+        <dt><kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd></dt><dd>Carve left and right</dd>
         <dt><kbd>W</kbd> or <kbd>↑</kbd></dt><dd>Skate when stopped, pole when slow, tuck when fast</dd>
         <dt><kbd>S</kbd> or <kbd>↓</kbd></dt><dd>Pizza when slow, hockey stop when fast</dd>
         <dt><kbd>Space</kbd></dt><dd>Hold to load, let go to pop</dd>
-        <dt>Spins</dt><dd>In the air, hold left or right to spin. Let go and you line up for the landing</dd>
-        <dt>Flips</dt><dd>Off a jump, press up (front) or down (back) in the air</dd>
-        <dt><kbd>Shift</kbd></dt><dd>Grab in the air (you rotate a bit faster)</dd>
-        <dt>Rails</dt><dd>Ride up the snow ramp onto the box or rail in the middle of the park. Tap the other way from the side you're tipping to stay on. Hop and turn a quarter on for a boardslide</dd>
-        <dt>Switch</dt><dd>Land a 180 and you ride backwards. Spin again, or slow down and press up to turn around</dd>
       </dl>
       <dl class="keys tkeys">
         <dt>Drag left side</dt><dd>Carve: drag further to turn harder</dd>
         <dt>Tuck</dt><dd>Skate when stopped, pole when slow, tuck when fast</dd>
         <dt>Brake</dt><dd>Pizza when slow, hockey stop when fast</dd>
         <dt>Jump</dt><dd>Hold to load, let go to pop</dd>
-        <dt>In the air</dt><dd>Drag to spin, let go to line up. Tuck or Brake flips off jumps. Grab for style</dd>
-        <dt>Rails</dt><dd>Ride onto the box or rail mid-park and drag against the way you tip</dd>
       </dl>
       <div class="load"><div id="loadbar"></div></div>
       <button id="go" disabled>Loading the skier…</button>
-      <a class="mode" id="mode" href="?map=cb">Or ski Crested Butte, Colorado (beta) →</a>
-      <p class="sub">The park is about a quarter of the way down: small jumps on the left, medium on the right, rails and a large jump in the middle. Below it on the left is a mogul field, then a timed giant slalom course, and off either side of the run is deep, slow powder. Pause for a list of challenges. Speed matters: too slow and you land on the table, too fast and you fly past the landing. A controller works too.</p>
+      <details class="more"><summary>Tricks, rails and more</summary>
+        <dl class="keys">
+          <dt>Spins</dt><dd>In the air, hold left or right (or drag) to spin. Let go and you line up for the landing</dd>
+          <dt>Flips</dt><dd>Off a jump, press up (front) or down (back) in the air</dd>
+          <dt><kbd>Shift</kbd> / Grab</dt><dd>Grab in the air (you rotate a bit faster)</dd>
+          <dt class="park">Rails</dt><dd class="park">Ride up the snow ramp onto the box or rail in the middle of the park. Tap the other way from the side you're tipping to stay on. Hop and turn a quarter on for a boardslide</dd>
+          <dt>Switch</dt><dd>Land a 180 and you ride backwards. Spin again, or slow down and press up to turn around</dd>
+          <dt>Keys</dt><dd><kbd>R</kbd> back to the top · <kbd>C</kbd> camera · <kbd>Esc</kbd> pause, drop-in spots and challenges. A controller works too</dd>
+        </dl>
+        <p class="sub">The park is about a quarter of the way down: small jumps on the left, medium on the right, rails and a large jump in the middle. Below it on the left is a mogul field, then a timed giant slalom course, and off either side of the run is deep, slow powder. Speed matters: too slow and you land on the table, too fast and you fly past the landing.</p>
+      </details>
     </div>
   </div>
 </div>
