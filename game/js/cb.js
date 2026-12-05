@@ -31,10 +31,11 @@ class Resort {
     for (let i = 0; i < n; i++) { this.groom[i] = pr[i * 2] / 255; this.diff[i] = pr[i * 2 + 1]; }
     this.forest = new Uint8Array(buf, meta.offsets.forest, n);
     const b = this.b = meta.back, bq = new Uint16Array(buf, meta.offsets.back, b.nx * b.nz);
+    this.backForest = meta.offsets.backForest != null ? new Uint8Array(buf, meta.offsets.backForest, b.nx * b.nz) : null;
     this.B = new Float32Array(b.nx * b.nz); for (let i = 0; i < this.B.length; i++) this.B[i] = bq[i] / 10 + b.bmin - d.hmin;
     this.x0 = d.x0; this.z0 = d.z0; this.x1 = d.x0 + (d.nx - 1) * d.cell; this.z1 = d.z0 + (d.nz - 1) * d.cell;
     this.grid = new Map();
-    this.prepLifts(); this.placeTrees(); this.prepTrails(); this.prepRoutes();
+    this.prepLifts(); this.prepBuildings(); this.placeTrees(); this.prepTrails(); this.prepRoutes();
   }
 
   // ------------------------------------------------ terrain
@@ -111,6 +112,36 @@ class Resort {
     return best || { x: L.top.x + L.dir.x * 18, z: L.top.z + L.dir.z * 18 };
   }
 
+  // ------------------------------------------------ buildings: the base village, from OSM footprints
+  prepBuildings() {
+    this.buildings = (this.meta.buildings || []).map(b => {
+      const p = b.p.map(([x, z]) => ({ x, z }));
+      let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+      for (const q of p) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); z0 = Math.min(z0, q.z); z1 = Math.max(z1, q.z); }
+      return { ...b, p, x0, x1, z0, z1 };
+    });
+    this.bgrid = new Map(); const G = 64;
+    for (const b of this.buildings) {
+      for (let gx = Math.floor(b.x0 / G); gx <= Math.floor(b.x1 / G); gx++) for (let gz = Math.floor(b.z0 / G); gz <= Math.floor(b.z1 / G); gz++) {
+        const k = gx + ',' + gz; if (!this.bgrid.has(k)) this.bgrid.set(k, []); this.bgrid.get(k).push(b);
+      }
+      // solid: a lattice of round obstacles fills the footprint
+      const top = b.h + 2;
+      for (let x = b.x0 + 1.2; x <= b.x1 - 1.2 + 0.01; x += 2.6) for (let z = b.z0 + 1.2; z <= b.z1 - 1.2 + 0.01; z += 2.6)
+        if (this.inPoly(b.p, x, z)) this.addObstacle({ x, z, r: 1.9, top: top + (this.ground(x, z) - this.ground(b.p[0].x, b.p[0].z)), kind: 'Building' });
+    }
+  }
+  inPoly(p, x, z) {
+    let c = false;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++)
+      if ((p[i].z > z) !== (p[j].z > z) && x < (p[j].x - p[i].x) * (z - p[i].z) / (p[j].z - p[i].z) + p[i].x) c = !c;
+    return c;
+  }
+  nearBuilding(x, z, m = 3) {
+    const list = this.bgrid.get(Math.floor(x / 64) + ',' + Math.floor(z / 64));
+    if (list) for (const b of list) if (x > b.x0 - m && x < b.x1 + m && z > b.z0 - m && z < b.z1 + m) return true;
+    return false;
+  }
   // ------------------------------------------------ trees: from the real forest outlines
   placeTrees() {
     const d = this.d, c = d.cell; let seed = 12345;
@@ -121,7 +152,7 @@ class Resort {
       const f = this.forest[j * d.nx + i] / 255;
       if (f <= 0 || rnd() > f * 0.5) continue;
       const x = d.x0 + (i + rnd() - 0.5) * c, z = d.z0 + (j + rnd() - 0.5) * c;
-      if (this.sample(this.groom, x, z) > 0.08 || nearLift(x, z)) continue;
+      if (this.sample(this.groom, x, z) > 0.08 || nearLift(x, z) || this.nearBuilding(x, z)) continue;
       const s = 1.1 + rnd() * 1.3;   // real spruce and fir here stand 10-25 m
       const t = { x, z, s, r: 0.5 * s, rot: rnd() * 6.28, lean: (rnd() - 0.5) * 0.08, top: 7 * s, kind: 'Tree' };
       this.trees.push(t); this.addObstacle(t);

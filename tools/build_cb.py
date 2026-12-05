@@ -11,6 +11,7 @@ Output frame: metres, x = east, z = south (so -z is north), y = elevation above 
     piste raster    uint8 pairs (groomed amount 0-255, difficulty 0-5), same grid
     forest raster   uint8 (tree density 0-255), same grid
     backdrop        uint16 (decimetres above bmin), bnx*bnz, cell BACK_CELL m
+    backdrop forest uint8 (255 forest, 0 open, 128 not covered by the OSM data), bnx*bnz
 usage: python3 tools/build_cb.py path/to/cb.osm
 """
 import io, json, math, os, struct, sys, urllib.request
@@ -164,6 +165,19 @@ glade = (diff >= 4) & (groom < 0.2)          # expert terrain through the trees:
 dens *= np.where(off_piste, 1.0, np.where(glade, 0.3, 0.0))
 dens = np.clip(dens, 0, 1)
 
+# backdrop forest: real OSM forest where the downloaded box covers it (255 forest, 0 open),
+# 128 beyond it (the game fills that in procedurally)
+bd = root.find('bounds')
+bx0, bz1 = local(float(bd.get('minlat')), float(bd.get('minlon'))); bx1, bz0 = local(float(bd.get('maxlat')), float(bd.get('maxlon')))
+BGX, BGZ = np.meshgrid(bxs, bzs)
+bfor = np.full(BGX.shape, 128, np.uint8)
+cov = (BGX > bx0 + 30) & (BGX < bx1 - 30) & (BGZ > bz0 + 30) & (BGZ < bz1 - 30)
+bfor[cov] = 0
+for t, r in forest:
+    path = [local(nodes[i][0], nodes[i][1]) for i in r]
+    m = inside(path, BGX, BGZ) & cov
+    bfor[m] = 255
+
 # ------------------------------------------------------------------ lifts
 lift_out = []
 for t, r in lifts:
@@ -173,13 +187,49 @@ for t, r in lifts:
                      'p': [[round(x, 1), round(z, 1)] for x, z in path], 'pylons': pyl,
                      'seats': int(t.get('aerialway:occupancy', '4') or 4)})
 
+# ------------------------------------------------------------------ buildings
+# footprints from OSM; nearly-rectangular ones get a pitched roof, the rest a flat one. Few carry a height,
+# so the number of storeys is guessed from the type and footprint (homes 1-3 floors; the base-area lodges are big, 4-6)
+def min_rect(pts):
+    from math import atan2, cos, sin
+    best = None
+    for k in range(len(pts) - 1):
+        a = atan2(pts[k + 1][1] - pts[k][1], pts[k + 1][0] - pts[k][0]); c, s_ = cos(a), sin(a)
+        u = [x * c + z * s_ for x, z in pts]; v = [-x * s_ + z * c for x, z in pts]
+        area = (max(u) - min(u)) * (max(v) - min(v))
+        if best is None or area < best[0]:
+            cu, cv = (max(u) + min(u)) / 2, (max(v) + min(v)) / 2
+            best = (area, cu * c - cv * s_, cu * s_ + cv * c, max(u) - min(u), max(v) - min(v), a)
+    return best
+def poly_area(pts): return abs(sum(pts[k][0] * pts[k + 1][1] - pts[k + 1][0] * pts[k][1] for k in range(len(pts) - 1))) / 2
+build_out = []
+for t, r in ways:
+    if 'building' not in t or r[0] != r[-1] or len(r) < 4: continue
+    path = [local(nodes[i][0], nodes[i][1]) for i in r]
+    cx, cz = sum(p[0] for p in path[:-1]) / (len(path) - 1), sum(p[1] for p in path[:-1]) / (len(path) - 1)
+    if not (X0 + 20 < cx < X1 - 20 and Z0 + 20 < cz < Z1 - 20): continue
+    A = poly_area(path)
+    if A < 12: continue
+    h = abs(hash((round(cx), round(cz)))) % 100 / 100
+    lv = t.get('building:levels')
+    try: lv = float(lv) if lv else None
+    except ValueError: lv = None
+    if lv is None:
+        kind = t.get('building')
+        lv = 1 if kind in ('garage', 'roof', 'shed') else 1.5 + round(h) * 0.5 if kind == 'house' or A < 200 else 2 + round(h) if A < 700 else 3 + round(h) if A < 1800 else 4 + round(h * 2)
+    rect = min_rect(path)
+    b = {'h': round(lv * 3.0 + 0.5, 1), 'p': [[round(x, 1), round(z, 1)] for x, z in path[:-1]]}
+    if A / rect[0] > 0.82: b['r'] = [round(rect[1], 1), round(rect[2], 1), round(rect[3], 1), round(rect[4], 1), round(rect[5], 3)]
+    build_out.append(b)
+print(len(build_out), 'buildings,', sum('r' in b for b in build_out), 'rectangular')
+
 # ------------------------------------------------------------------ write
 os.makedirs(OUT, exist_ok=True)
 hq = np.clip(np.round((H - hmin) * 10), 0, 65535).astype('<u2')
 bq = np.clip(np.round((B - bmin) * 10), 0, 65535).astype('<u2')
 pr = np.stack([np.round(groom * 255).astype(np.uint8), diff], axis=-1)
 fr = np.round(dens * 255).astype(np.uint8)
-blobs = [hq.tobytes(), pr.tobytes(), fr.tobytes(), bq.tobytes()]
+blobs = [hq.tobytes(), pr.tobytes(), fr.tobytes(), bq.tobytes(), bfor.tobytes()]
 offs, o = [], 0
 for b in blobs: offs.append(o); o += len(b); o += (-o) % 4
 raw = b''.join(b + b'\0' * ((-len(b)) % 4) for b in blobs)
@@ -189,8 +239,8 @@ import base64, zlib
 json.dump({'size': len(raw), 'zlib': base64.b64encode(zlib.compress(raw, 9)).decode()}, open(os.path.join(OUT, 'cb-rasters.json'), 'w'))
 meta = {'name': 'Crested Butte', 'origin': [lat0, lon0], 'detail': {'x0': X0, 'z0': Z0, 'nx': nx, 'nz': nz, 'cell': DETAIL_CELL, 'hmin': hmin},
         'back': {'x0': -BH, 'z0': -BH, 'nx': len(bxs), 'nz': len(bzs), 'cell': BACK_CELL, 'bmin': bmin},
-        'offsets': {'height': offs[0], 'piste': offs[1], 'forest': offs[2], 'back': offs[3]},
-        'pistes': piste_out, 'lifts': lift_out,
-        'credits': 'Elevation: USGS 3DEP via AWS Terrain Tiles. Trails, lifts and forest: © OpenStreetMap contributors (ODbL).'}
+        'offsets': {'height': offs[0], 'piste': offs[1], 'forest': offs[2], 'back': offs[3], 'backForest': offs[4]},
+        'pistes': piste_out, 'lifts': lift_out, 'buildings': build_out,
+        'credits': 'Elevation: USGS 3DEP via AWS Terrain Tiles. Trails, lifts, forest and buildings: © OpenStreetMap contributors (ODbL).'}
 json.dump(meta, open(os.path.join(OUT, 'cb.json'), 'w'), separators=(',', ':'))
 print('wrote', o, 'bytes of rasters,', len(piste_out), 'pistes,', len(lift_out), 'lifts')

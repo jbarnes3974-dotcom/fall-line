@@ -91,7 +91,8 @@ export function buildCB(scene, R) {
       // dense conifer below about 3,450 m on gentler slopes, thinning toward treeline; bare rock on the steepest faces
       const treeline = 1 - Math.min(1, Math.max(0, (elev - 3250) / 250));
       const patch = 0.5 + 0.25 * Math.sin(x / 410 + Math.sin(z / 530) * 2) + 0.25 * Math.sin(z / 290 + Math.sin(x / 370) * 2);   // smooth stands and meadows, not speckle
-      const forest = treeline * (ny > 0.8 ? 1 : ny > 0.7 ? 0.6 : 0.2) * (0.35 + 0.75 * patch);
+      const known = R.backForest ? R.backForest[k] : 128;   // the real forest where OpenStreetMap covers it
+      const forest = known !== 128 ? (known ? 1 : 0) : treeline * (ny > 0.8 ? 1 : ny > 0.7 ? 0.6 : 0.2) * (0.35 + 0.75 * patch);
       if (forest > 0.45) col.lerp(forestB, Math.min(1, forest));
       col.lerp(rockB, Math.min(1, Math.max(0, (0.66 - ny) / 0.15)) * 0.8);
       cols.set([col.r, col.g, col.b], k * 3);
@@ -289,5 +290,95 @@ export function buildCB(scene, R) {
     }
     updateLifts(dt, cam);
   }
+  // ---------------------------------------------- the base village: OSM building footprints, snow on the roofs
+  {
+    const pos = [], col = [], win = [];   // win: position on a wall (along, up, wall height) for the window pattern; -1 = not a wall
+    const WALL = [0x6e4a30, 0x8a6a4a, 0x5a4330, 0xa08868, 0x66735f, 0x8a3e30, 0x4b5a6b, 0xb9a47f, 0x7d6b5a];
+    const SNOW = new THREE.Color(0xe9edf2), c = new THREE.Color();
+    const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), N = new THREE.Vector3(), T = new THREE.Vector3();
+    const NOW = [-1, -1, 0];
+    const tri = (a, b, cc, hint, colr, wa = NOW, wb = NOW, wc = NOW) => {   // add a triangle, wound so it faces along hint
+      A.fromArray(a); B.fromArray(b); C.fromArray(cc);
+      N.subVectors(B, A).cross(T.subVectors(C, A));
+      if (N.dot(hint) < 0) { let t = b; b = cc; cc = t; t = wb; wb = wc; wc = t; }
+      pos.push(...a, ...b, ...cc); win.push(...wa, ...wb, ...wc); for (let k = 0; k < 3; k++) col.push(colr.r, colr.g, colr.b);
+    };
+    const quad = (a, b, cc, d, hint, colr) => { tri(a, b, cc, hint, colr); tri(a, cc, d, hint, colr); };
+    const wall = (a, b, base, top, hint, colr) => {   // a wall from a to b (x,z), with window coordinates
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]), h = top - base;
+      const A0 = [a[0], base, a[1]], B0 = [b[0], base, b[1]], B1 = [b[0], top, b[1]], A1 = [a[0], top, a[1]];
+      tri(A0, B0, B1, hint, colr, [0, 0, h], [len, 0, h], [len, h, h]);
+      tri(A0, B1, A1, hint, colr, [0, 0, h], [len, h, h], [0, h, h]);
+    };
+    const H = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0);
+    let n = 0;
+    for (const b of R.buildings) {
+      let gmin = 1e9, gmax = -1e9;
+      for (const q of b.p) { const g = R.ground(q.x, q.z); gmin = Math.min(gmin, g); gmax = Math.max(gmax, g); }
+      const base = gmin - 1.5, top = gmin + (gmax - gmin) * 0.35 + b.h;   // set into the slope: the downhill side shows a storey more
+      c.setHex(WALL[(((n++ * 7 + Math.round(b.x0)) % WALL.length) + WALL.length) % WALL.length]);
+      if (b.r) {   // a pitched roof along the long side, eaves overhanging, the gable ends filled in
+        const [cx, cz, w, l, a] = b.r, long = w >= l;
+        const e = long ? [Math.cos(a), Math.sin(a)] : [-Math.sin(a), Math.cos(a)], f = [-e[1], e[0]];
+        const L = Math.max(w, l) / 2, S = Math.min(w, l) / 2, ridge = top + Math.min(S * 0.62, 7), o = 0.7;
+        const P = (se, sf, y, ex = 0, fx = 0) => [cx + e[0] * se * (L + ex) + f[0] * sf * (S + fx), y, cz + e[1] * se * (L + ex) + f[1] * sf * (S + fx)];
+        for (const [se, sf, hx, hz] of [[1, 0, e[0], e[1]], [-1, 0, -e[0], -e[1]], [0, 1, f[0], f[1]], [0, -1, -f[0], -f[1]]]) {
+          H.set(hx, 0, hz);
+          const p1 = se ? P(se, -1, 0) : P(-1, sf, 0), p2 = se ? P(se, 1, 0) : P(1, sf, 0);
+          wall([p1[0], p1[2]], [p2[0], p2[2]], base, top, H, c);
+          if (se) tri([p1[0], top, p1[2]], [p2[0], top, p2[2]], P(se, 0, ridge), H, c);   // gable end
+        }
+        for (const sf of [1, -1]) {   // the two roof planes, overhanging the walls
+          H.set(f[0] * sf, 1.6, f[1] * sf);
+          quad(P(-1, sf, top - o * 0.6, o, o), P(1, sf, top - o * 0.6, o, o), P(1, 0, ridge, o), P(-1, 0, ridge, o), H, SNOW);
+          H.set(-f[0] * sf, -1, -f[1] * sf);   // underside of the eaves, dark
+          quad(P(-1, sf, top - o * 0.6 - 0.05, o, o), P(1, sf, top - o * 0.6 - 0.05, o, o), P(1, 0, ridge - 0.05, o), P(-1, 0, ridge - 0.05, o), H, c.clone().multiplyScalar(0.5));
+        }
+      } else {     // any other shape: straight walls and a flat, snow-covered roof
+        const p = b.p; let ar = 0;
+        for (let i = 0; i < p.length; i++) { const q = p[i], r = p[(i + 1) % p.length]; ar += q.x * r.z - r.x * q.z; }
+        const sg = ar > 0 ? 1 : -1;
+        for (let i = 0; i < p.length; i++) {
+          const q = p[i], r = p[(i + 1) % p.length], dx = r.x - q.x, dz = r.z - q.z;
+          H.set(dz * sg, 0, -dx * sg);
+          wall([q.x, q.z], [r.x, r.z], base, top, H, c);
+        }
+        const shape = p.map(q => new THREE.Vector2(q.x, q.z));
+        for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(shape, [])) tri([p[i].x, top + 0.3, p[i].z], [p[j].x, top + 0.3, p[j].z], [p[k].x, top + 0.3, p[k].z], UPV, SNOW);
+        for (let i = 0; i < p.length; i++) {   // the snow's edge on the roof
+          const q = p[i], r = p[(i + 1) % p.length], dx = r.x - q.x, dz = r.z - q.z;
+          H.set(dz * sg, 0, -dx * sg);
+          quad([q.x, top, q.z], [r.x, top, r.z], [r.x, top + 0.3, r.z], [q.x, top + 0.3, q.z], H, SNOW);
+        }
+      }
+    }
+    if (pos.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setAttribute('win', new THREE.Float32BufferAttribute(win, 3));
+      g.computeVertexNormals();
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
+      mat.onBeforeCompile = (sh) => {   // windows: a grid of dark glass, one per storey, kept off the corners and eaves
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 win; varying vec3 vWin;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWin = win;');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWin;')
+          .replace('#include <color_fragment>', `#include <color_fragment>
+            float wnd = 0.0;
+            if (vWin.x >= 0.0) {
+              vec2 g = vec2(fract(vWin.x / 4.0), fract((vWin.y - 1.5) / 3.0));
+              wnd = step(0.3, g.x) * step(g.x, 0.7) * step(0.32, g.y) * step(g.y, 0.8) * step(2.4, vWin.y) * step(vWin.y, vWin.z - 0.9);
+              float trim = (step(0.26, g.x) * step(g.x, 0.74) * step(0.28, g.y) * step(g.y, 0.84) * step(2.4, vWin.y) * step(vWin.y, vWin.z - 0.9)) - wnd;
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.84, 0.78), trim);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.07, 0.10), wnd);
+            }`)
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.12, wnd);');
+      };
+      const m = new THREE.Mesh(g, mat);
+      m.castShadow = true; m.receiveShadow = true;
+      scene.add(m);
+    }
+  }
+
   return { update, lifts, signs };
 }

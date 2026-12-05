@@ -410,7 +410,7 @@ function tick(dt) {
       }
     }
     if (e.type === 'grind') { sound.clack(e.feature === 'rail'); rumble(0.1, 0.5, 80); if (showTricks) toast(e.name, 'on the ' + e.feature + ' · balance with ← →', 900); }
-    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; sound.crash(); rumble(1, 0.8, 350); const hit = ['Tree', 'Lift tower', 'Rock', 'Banner post', 'Sign'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
+    if (e.type === 'crash') { chain = 0; $('combo').textContent = ''; shake = 0.8; sound.crash(); rumble(1, 0.8, 350); const hit = ['Tree', 'Lift tower', 'Rock', 'Banner post', 'Sign', 'Building'].includes(e.reason); toast(hit ? e.reason + '.' : 'Wipeout', (hit ? '' : e.reason + ' · ') + 'press any key to get up', 1600); }
     challenges.event(e, { chain, runScore });
   }
 
