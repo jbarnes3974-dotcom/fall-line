@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { snowShader, snowTexture, treeGeometry } from './world.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { tint, painted, towerGeometry, chairGeometry, riderGeometry, stationGeometry, FONT } from './props.js';
+import { tint, painted, towerGeometry, chairGeometry, gondolaGeometry, riderGeometry, stationGeometry, FONT } from './props.js';
 
 const CH = 32, FAR_STRIDE = 4, LOD_DIST = 650;
 const GAUGE = 2.7, HANG = 2.5;
@@ -91,8 +91,8 @@ export function buildCB(scene, R) {
       // dense conifer below about 3,450 m on gentler slopes, thinning toward treeline; bare rock on the steepest faces
       const treeline = 1 - Math.min(1, Math.max(0, (elev - 3250) / 250));
       const patch = 0.5 + 0.25 * Math.sin(x / 410 + Math.sin(z / 530) * 2) + 0.25 * Math.sin(z / 290 + Math.sin(x / 370) * 2);   // smooth stands and meadows, not speckle
-      const known = R.backForest ? R.backForest[k] : 128;   // the real forest where OpenStreetMap covers it
-      const forest = known !== 128 ? (known ? 1 : 0) : treeline * (ny > 0.8 ? 1 : ny > 0.7 ? 0.6 : 0.2) * (0.35 + 0.75 * patch);
+      const known = R.backForest ? R.backForest[k] : 128;   // the real tree cover (ESA WorldCover / OpenStreetMap)
+      const forest = known !== 128 ? Math.min(1, known / 254) * treeline * 1.1 : treeline * (ny > 0.8 ? 1 : ny > 0.7 ? 0.6 : 0.2) * (0.35 + 0.75 * patch);
       if (forest > 0.45) col.lerp(forestB, Math.min(1, forest));
       col.lerp(rockB, Math.min(1, Math.max(0, (0.66 - ny) / 0.15)) * 0.8);
       cols.set([col.r, col.g, col.b], k * 3);
@@ -185,13 +185,15 @@ export function buildCB(scene, R) {
       liftGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cm));
     }
     // chairs: detachable expresses run at 5 m/s with chairs ~35 m apart; fixed-grips at 2.3 m/s, 22 m apart
-    const gap = L.express ? 35 : 22, speed = L.express ? 5 : 2.3, count = Math.max(2, Math.floor(2 * length / gap));
-    const chairs = new THREE.InstancedMesh(chairGeometry(), painted, count);
+    // (gondola cabins ~45 m apart; their riders are inside, so none are drawn)
+    const gondola = L.kind === 'gondola';
+    const gap = gondola ? 45 : L.express ? 35 : 22, speed = L.express ? 5 : 2.3, count = Math.max(2, Math.floor(2 * length / gap));
+    const chairs = new THREE.InstancedMesh(gondola ? gondolaGeometry() : chairGeometry(), painted, count);
     const riders = new THREE.InstancedMesh(riderGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), count * 2);
     chairs.frustumCulled = false; riders.frustumCulled = false; chairs.castShadow = true;
     let seed = L.name.length * 77 + 3; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const on = [], jackets = [0xc8432b, 0x2f6fb5, 0x2a8a6a, 0xe0b341, 0x6b3fa0, 0x1d2433, 0xe6e1d6, 0xd0602a, 0x3aa0c8];
-    for (let i = 0; i < count * 2; i++) { on.push(rnd() < 0.45); riders.setColorAt(i, new THREE.Color(jackets[Math.floor(rnd() * jackets.length)])); }
+    for (let i = 0; i < count * 2; i++) { on.push(!gondola && rnd() < 0.45); riders.setColorAt(i, new THREE.Color(jackets[Math.floor(rnd() * jackets.length)])); }
     liftGroup.add(chairs, riders);
     lifts.push({ L, gauge: GAUGE, hang: HANG, towers: sup.filter(s => !s.station).map(s => s.d), length, at, yaw, side, chairs, riders, on, gap, speed, count, t: rnd() * 100, mid: L.bot.clone().lerp(L.top, 0.5) });
   }

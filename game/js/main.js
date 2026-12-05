@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildWorld, buildPark, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug, LIFT_X, PARK_Z0, MOGULS, CB, parkStarts } from './world.js';
+import { buildWorld, buildPark, buildSky, ground, runCenter, START_Z, END_Z, SUN_DIR, debug, LIFT_X, PARK_Z0, MOGULS, CB, RESORT, parkStarts } from './world.js';
 import { buildCB } from './cbscene.js';
 import { Skier } from './skier.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
@@ -266,11 +266,12 @@ const camDir = new THREE.Vector3(0, 0, 1), camPos = new THREE.Vector3(), camLook
 const newRun = () => ({ vert: 0, dist: 0, top: 0, t: 0, lastY: null });
 // every named trail you've skied (at least 150 m of it) and every lift you've ridden, kept between visits
 const CB_TRAILS = CB ? [...new Set(CB.meta.pistes.filter(p => p.name).map(p => p.name))] : [];
-const cbDone = (() => { try { const o = JSON.parse(localStorage.getItem('fall-line-cb') || '{}'); return { trails: new Set(o.trails || []), lifts: new Set(o.lifts || []) }; } catch (e) { return { trails: new Set(), lifts: new Set() }; } })();
-const saveDone = () => { try { localStorage.setItem('fall-line-cb', JSON.stringify({ trails: [...cbDone.trails], lifts: [...cbDone.lifts] })); } catch (e) {} };
+const DONE_KEY = RESORT && RESORT.id !== 'cb' ? 'fall-line-' + RESORT.id : 'fall-line-cb';
+const cbDone = (() => { try { const o = JSON.parse(localStorage.getItem(DONE_KEY) || '{}'); return { trails: new Set(o.trails || []), lifts: new Set(o.lifts || []) }; } catch (e) { return { trails: new Set(), lifts: new Set() }; } })();
+const saveDone = () => { try { localStorage.setItem(DONE_KEY, JSON.stringify({ trails: [...cbDone.trails], lifts: [...cbDone.lifts] })); } catch (e) {} };
 const trailMetres = new Map();
 let cbRun = newRun(), cbDay = { runs: 0, vert: 0, dist: 0, top: 0 };
-let cbLift = CB ? Math.max(0, cbs.lifts.findIndex(l => /silver queen/i.test(l.L.name))) : 0;
+let cbLift = CB ? Math.max(0, cbs.lifts.findIndex(l => RESORT.start.test(l.L.name))) : 0;
 function respawn(z = START_Z, dx = 0) {
   if (chair) leaveChair();
   if (CB) cbRun = newRun();
@@ -300,12 +301,12 @@ function togglePause() {
 }
 if (CB) {   // intro card for the real mountain
   document.body.classList.add('cb'); $('unit').textContent = 'mph';
-  $('introTag').textContent = 'Crested Butte, Colorado: the real terrain, trails and lifts. To ride a lift, stop beside it at the bottom.';
-  document.querySelector('#intro .sub').textContent = 'Terrain is from USGS elevation data, and trails, lifts and forest are from OpenStreetMap. You start at the top of Silver Queen. Ski to the bottom of any lift and stop beside it to ride up. Esc opens the trail map and lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. The three real terrain parks (Smith Hill, Ten Peaks, Lower Keystone) have jumps, boxes and rails: drop in from the pause menu.';
+  $('introTag').textContent = RESORT.where + ': the real terrain, trails and lifts. To ride a lift, stop beside it at the bottom.';
+  document.querySelector('#intro .sub').textContent = `Terrain is from USGS elevation data, and trails, lifts and forest are from OpenStreetMap. You start at the top of ${cbs.lifts[cbLift].L.name}. Ski to the bottom of any lift and stop beside it to ride up. Esc opens the trail map and lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. ${RESORT.parks}`;
   document.querySelector('#intro .more summary').textContent = 'Tricks, lifts and more';
-  document.title = 'Fall Line: Crested Butte (beta)';
+  document.title = `Fall Line: ${RESORT.name} (beta)`; $('tmap').setAttribute('aria-label', `Trail map of ${RESORT.name} with your position`);
 }
-$(CB ? 'mapCB' : 'mapPractice').classList.add('on');
+$(CB ? (RESORT.id === 'cb' ? 'mapCB' : 'mapAspen') : 'mapPractice').classList.add('on');
 $('go').addEventListener('click', start);
 $('resume').addEventListener('click', start);
 // drop-in points: skip straight to a part of the hill
@@ -555,8 +556,8 @@ function cbLifts(dt) {
   }
   const p = skier.pos;
   // stop at the bottom terminal of any lift to ride it (the ride itself is skipped: they take 5-10 minutes)
-  let near = -1;
-  cbs.lifts.forEach((l, i) => { const dd = Math.hypot(p.x - l.L.bot.x, p.z - l.L.bot.z); if (dd < 45) near = i; });
+  let near = -1, nd = 45;   // the nearest bottom terminal (some share a base area)
+  cbs.lifts.forEach((l, i) => { const dd = Math.hypot(p.x - l.L.bot.x, p.z - l.L.bot.z); if (dd < nd) { near = i; nd = dd; } });
   if (near >= 0 && near !== cbNear && liftT === 0) toast(cbs.lifts[near].L.name, 'stop by the lift to ride it up', 1800);
   cbNear = near;
   if (near >= 0 && liftT === 0 && !chair && skier.mode === 'ground' && skier.speed < 3) {
@@ -601,8 +602,9 @@ function boardChair(near) {
 }
 function leaveChair() {
   if (!chair) return;
-  chair.l.on[chair.i * 2] = Math.random() < 0.45; chair.l.on[chair.i * 2 + 1] = chair.buddy;
-  chair = null; skier.sitting = false;
+  const gon = chair.l.L.kind === 'gondola';
+  chair.l.on[chair.i * 2] = !gon && Math.random() < 0.45; chair.l.on[chair.i * 2 + 1] = !gon && chair.buddy;
+  chair = null; skier.sitting = false; skier.obj.visible = true;
 }
 function rideChair(dt, inp) {
   const c = chair, l = c.l, loop = 2 * l.length;
@@ -626,6 +628,7 @@ function rideChair(dt, inp) {
   const dir = l.L.dir;
   _seat.x += dir.x * 0.12; _seat.z += dir.z * 0.12;
   skier.pos.copy(_seat); skier.vel.set(0, 0, 0); skier.yaw = l.yaw;
+  skier.obj.visible = l.L.kind !== 'gondola';   // in a gondola you're inside the cabin
   // put the hips on the seat: the model's feet are its origin, so lift it by the hip height
   _cq.setFromAxisAngle(UP, l.yaw);
   skier.pivot.quaternion.copy(_cq); skier.offset.position.set(0, 0, 0);

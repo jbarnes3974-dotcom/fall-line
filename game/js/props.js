@@ -82,6 +82,25 @@ export function chairGeometry() {
   return mergeGeometries(parts);
 }
 
+export function gondolaGeometry() {
+  // an enclosed six-seat cabin, chamfered and slightly tapered like modern ones, hanging from its arm;
+  // same origin (the cable grip) as a chair
+  const body = 0xc3c8cf, glass = 0x3a4a5e, stripe = 0x1f2c45, metal = 0x3b4049, parts = [];
+  const oct = (rt, rb, h, y, col) => { const g = new THREE.CylinderGeometry(rt, rb, h, 8, 1); g.rotateY(Math.PI / 8); g.translate(0, y, 0); parts.push(tint(g, col)); };
+  const grip = new THREE.BoxGeometry(0.22, 0.28, 0.55); grip.translate(0, 0.05, 0); parts.push(tint(grip, metal));
+  const arm = new THREE.CylinderGeometry(0.05, 0.05, 1.5, 6); arm.translate(0, -0.75, 0); parts.push(tint(arm, metal));
+  const hub = new THREE.CylinderGeometry(0.18, 0.18, 0.1, 8); hub.translate(0, -1.47, 0); parts.push(tint(hub, metal));
+  oct(0.85, 0.98, 0.22, -1.62, body);          // roof
+  oct(0.98, 1.06, 0.95, -2.2, glass);          // the window band
+  for (let k = 0; k < 8; k++) {                // pillars between the panes
+    const a = (k / 8 + 1 / 16) * Math.PI * 2, p = new THREE.BoxGeometry(0.1, 0.95, 0.1);
+    p.translate(Math.sin(a) * 1.0, -2.2, Math.cos(a) * 1.0); parts.push(tint(p, body));
+  }
+  oct(1.08, 1.08, 0.14, -2.73, stripe);
+  oct(1.08, 0.9, 0.75, -3.17, body);           // lower body, tucked in at the floor
+  return mergeGeometries(parts);
+}
+
 export function riderGeometry() {
   // a seated figure (one per instance, coloured per instance), skis dangling forward
   const parts = [];

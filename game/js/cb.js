@@ -6,10 +6,10 @@ import * as THREE from 'three';
 
 const TG = 8;   // collision grid cell, metres
 
-export async function loadCB(onProgress) {
+export async function loadCB(onProgress, id = 'cb') {
   const base = new URL('../data/', import.meta.url);
-  const meta = await fetch(new URL('cb.json', base)).then(r => r.json());
-  const res = await fetch(new URL('cb-rasters.json', base));
+  const meta = await fetch(new URL(id + '.json', base)).then(r => r.json());
+  const res = await fetch(new URL(id + '-rasters.json', base));
   // stream the download so the loading bar moves, then inflate the zlib data
   const total = +res.headers.get('content-length') || 0, reader = res.body.getReader(), chunks = []; let got = 0;
   for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; if (total && onProgress) onProgress(got / total); }
@@ -80,8 +80,8 @@ class Resort {
       if (p[0].y > p[p.length - 1].y) { p = p.reverse(); pyl = pyl.map(k => L.p.length - 1 - k).reverse(); }   // bottom first
       const bot = p[0], top = p[p.length - 1];
       const dir = new THREE.Vector3().subVectors(top, bot).setY(0).normalize();
-      const express = /express/i.test(L.name);
-      this.lifts.push({ name: L.name.replace(/ Lift$/, ''), p, pylons: pyl, bot, top, dir, express, rise: top.y - bot.y });
+      const express = /express/i.test(L.name) || L.kind === 'gondola';
+      this.lifts.push({ name: L.name.replace(/ Lift$/, ''), kind: L.kind, p, pylons: pyl, bot, top, dir, express, rise: top.y - bot.y });
       for (const k of pyl) this.addObstacle({ x: p[k].x, z: p[k].z, r: 0.6, top: 12, kind: 'Lift tower' });
     }
   }

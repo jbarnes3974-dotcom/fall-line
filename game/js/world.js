@@ -3,10 +3,19 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-// which mountain: the practice hill (default) or the real Crested Butte (?map=cb). Crested Butte's data
-// loads here, before anything else runs, and the physics functions below hand off to it.
-export const MAP = new URLSearchParams(location.search).get('map') === 'cb' ? 'cb' : 'practice';
-export const CB = MAP === 'cb' ? await import('./cb.js').then(m => m.loadCB(p => { const b = document.getElementById('loadbar'); if (b) b.style.width = Math.round(p * 60) + '%'; })) : null;
+// which mountain: the practice hill (default) or a real resort (?map=cb, ?map=aspen). A real resort's data
+// loads here, before anything else runs, and the physics functions below hand off to it. (The name CB stuck
+// from when Crested Butte was the only one: it means "the real resort", whichever it is.)
+export const RESORTS = {
+  cb: { id: 'cb', name: 'Crested Butte', where: 'Crested Butte, Colorado', start: /silver queen/i,
+    parks: 'The three real terrain parks (Smith Hill, Ten Peaks, Lower Keystone) have jumps, boxes and rails: drop in from the pause menu.' },
+  aspen: { id: 'aspen', name: 'Aspen Mountain', where: 'Aspen Mountain (Ajax), Colorado', start: /silver queen/i,
+    parks: 'Aspen Mountain has no terrain park; it is all trails, bumps and trees, straight above town.' },
+};
+const _m = new URLSearchParams(location.search).get('map');
+export const MAP = RESORTS[_m] ? _m : 'practice';
+export const RESORT = RESORTS[MAP] || null;
+export const CB = RESORT ? await import('./cb.js').then(m => m.loadCB(p => { const b = document.getElementById('loadbar'); if (b) b.style.width = Math.round(p * 60) + '%'; }, RESORT.id)) : null;
 
 export const PAL = { mustard: 0xd9971f, rust: 0xb4442a, navy: 0x1f2c45, cream: 0xefe4cc };
 

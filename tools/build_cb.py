@@ -11,8 +11,8 @@ Output frame: metres, x = east, z = south (so -z is north), y = elevation above 
     piste raster    uint8 pairs (groomed amount 0-255, difficulty 0-5), same grid
     forest raster   uint8 (tree density 0-255), same grid
     backdrop        uint16 (decimetres above bmin), bnx*bnz, cell BACK_CELL m
-    backdrop forest uint8 (255 forest, 0 open, 128 not covered by the OSM data), bnx*bnz
-usage: python3 tools/build_cb.py path/to/cb.osm
+    backdrop forest uint8 (tree fraction 0-254 from WorldCover, or OSM 255/0; 128 = unknown), bnx*bnz
+usage: python3 tools/build_cb.py path/to/cb.osm [id] [name]   (id defaults to cb: writes data/<id>.json, <id>-rasters.json)
 """
 import io, json, math, os, struct, sys, urllib.request
 import xml.etree.ElementTree as ET
@@ -20,6 +20,10 @@ import numpy as np
 from PIL import Image
 
 OSM = sys.argv[1]
+RID = sys.argv[2] if len(sys.argv) > 2 else 'cb'
+RNAME = sys.argv[3] if len(sys.argv) > 3 else 'Crested Butte'
+# optional clip box (minlon,minlat,maxlon,maxlat): trails and lifts outside it belong to a neighbouring resort
+CLIP = [float(v) for v in sys.argv[4].split(',')] if len(sys.argv) > 4 else None
 OUT = os.path.join(os.path.dirname(__file__), '..', 'game', 'data')
 CACHE = os.path.join(os.path.dirname(OSM), 'tiles')
 DETAIL_CELL, BACK_CELL = 8.0, 60.0
@@ -38,7 +42,36 @@ for w in root.iter('way'):
 pistes = [(t, r) for t, r in ways if t.get('piste:type') in ('downhill', 'snow_park')]
 parks = [(t, r) for t, r in ways if t.get('piste:type') == 'snow_park' and t.get('area') == 'yes' and r[0] == r[-1]]
 lifts = [(t, r) for t, r in ways if t.get('aerialway') in ('chair_lift', 'gondola', 'mixed_lift')]
-forest = [(t, r) for t, r in ways if (t.get('natural') == 'wood' or t.get('landuse') == 'forest') and r[0] == r[-1]]
+if CLIP:
+    def _in(r): return all(CLIP[0] <= nodes[i][1] <= CLIP[2] and CLIP[1] <= nodes[i][0] <= CLIP[3] for i in r)
+    pistes, parks, lifts = [w for w in pistes if _in(w[1])], [w for w in parks if _in(w[1])], [w for w in lifts if _in(w[1])]
+def is_wood(t): return t.get('natural') == 'wood' or t.get('landuse') == 'forest'
+# forest as lists of closed rings (tested even-odd, so a multipolygon's inner holes cut out by themselves):
+# closed ways, plus multipolygon relations whose member ways are joined end to end into rings. Big
+# forests (Aspen Mountain's, for one) are mapped only as relations.
+forest = [[r] for t, r in ways if is_wood(t) and r[0] == r[-1]]
+way_refs = {w.get('id'): [nd.get('ref') for nd in w.findall('nd') if nd.get('ref') in nodes] for w in root.iter('way')}
+def join_rings(parts):
+    parts = [list(p) for p in parts if len(p) >= 2]; rings = []
+    while parts:
+        cur = parts.pop()
+        while cur[0] != cur[-1]:
+            for k, q in enumerate(parts):
+                if q[0] == cur[-1]: cur += q[1:]
+                elif q[-1] == cur[-1]: cur += q[-2::-1]
+                elif q[-1] == cur[0]: cur = q[:-1] + cur
+                elif q[0] == cur[0]: cur = q[:0:-1] + cur
+                else: continue
+                parts.pop(k); break
+            else: break      # open ring (members missing from the download): drop it
+        if cur[0] == cur[-1] and len(cur) >= 4: rings.append(cur)
+    return rings
+for rel in root.iter('relation'):
+    t = {x.get('k'): x.get('v') for x in rel.iter('tag')}
+    if t.get('type') == 'multipolygon' and is_wood(t):
+        rings = join_rings([way_refs.get(m.get('ref'), []) for m in rel.findall('member') if m.get('type') == 'way'])
+        if rings: forest.append(rings)
+print(len(forest), 'forest polygons,', sum(len(f) > 1 for f in forest), 'from multipolygons')
 
 lat_all = [nodes[i][0] for t, r in pistes + lifts if t.get('piste:type') != 'snow_park' for i in r]
 lon_all = [nodes[i][1] for t, r in pistes + lifts if t.get('piste:type') != 'snow_park' for i in r]
@@ -152,15 +185,57 @@ for t, r in pistes:
                       'p': [[round(x, 1), round(z, 1)] for x, z in path]})
 
 # ------------------------------------------------------------------ forest raster
+from PIL import ImageDraw
+def raster_rings(rings, gx0, gz0, cell, w, h):
+    # even-odd fill of a set of rings onto a w x h grid whose sample (0,0) is at (gx0, gz0); PIL's polygon
+    # fill is fast enough for forest relations with a hundred thousand nodes
+    m = np.zeros((h, w), bool)
+    for r in rings:
+        im = Image.new('1', (w, h), 0)
+        pts = [((x - gx0) / cell, (z - gz0) / cell) for x, z in (local(nodes[i][0], nodes[i][1]) for i in r)]
+        ImageDraw.Draw(im).polygon(pts, fill=1)
+        m ^= np.asarray(im, bool)
+    return m
+# ESA WorldCover 2021 (10 m land cover from Sentinel satellites): where the trees really are. OSM maps
+# forest patchily (Aspen Mountain's flanks barely at all), so trees come from WorldCover, with OSM forest
+# added on top. Read as windows of the public cloud-optimised GeoTIFFs; needs rasterio (pip install rasterio).
+def wc_pieces(lat0_, lat1_, lon0_, lon1_):
+    import rasterio
+    from rasterio.windows import from_bounds
+    os.environ.setdefault('CURL_CA_BUNDLE', '/etc/ssl/certs/ca-certificates.crt' if not os.path.exists('/root/.ccr/ca-bundle.crt') else '/root/.ccr/ca-bundle.crt')
+    out = []
+    for la in range(int(math.floor(lat0_ / 3) * 3), int(math.floor(lat1_ / 3) * 3) + 1, 3):
+        for lo in range(int(math.floor(lon0_ / 3) * 3), int(math.floor(lon1_ / 3) * 3) + 1, 3):
+            name = f"{'N' if la >= 0 else 'S'}{abs(la):02d}{'E' if lo >= 0 else 'W'}{abs(lo):03d}"
+            url = f'/vsicurl/https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{name}_Map.tif'
+            with rasterio.open(url) as ds:
+                w = from_bounds(max(lon0_, lo), max(lat0_, la), min(lon1_, lo + 3), min(lat1_, la + 3), ds.transform).round_offsets().round_lengths()
+                out.append((ds.read(1, window=w), ds.window_transform(w)))
+    return out
+def wc_sample(pieces, LAT, LON):
+    res = np.zeros(LAT.shape, np.uint8)
+    for a, tr in pieces:
+        col = np.floor((LON - tr.c) / tr.a).astype(int); row = np.floor((LAT - tr.f) / tr.e).astype(int)
+        ok = (col >= 0) & (col < a.shape[1]) & (row >= 0) & (row < a.shape[0])
+        res[ok] = a[row[ok], col[ok]]
+    return res
+def box(a, r):   # mean over a (2r+1)^2 square
+    p = np.pad(a.astype(np.float32), r, mode='edge'); c = p.cumsum(0).cumsum(1); c = np.pad(c, ((1, 0), (1, 0)))
+    k = 2 * r + 1
+    return (c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]) / (k * k)
+bl0, bo0 = geo(-BH - 200, BH + 200); bl1, bo1 = geo(BH + 200, -BH - 200)   # (lat, lon) of the backdrop corners
+try:
+    WC = wc_pieces(min(bl0, bl1), max(bl0, bl1), min(bo0, bo1), max(bo0, bo1))
+except Exception as e:
+    print('  WorldCover unavailable, OSM forest only:', e); WC = None
 dens = np.zeros((nz, nx), np.float32)
-for t, r in forest:
-    path = [local(nodes[i][0], nodes[i][1]) for i in r]
-    x0, x1 = min(p[0] for p in path), max(p[0] for p in path); z0, z1 = min(p[1] for p in path), max(p[1] for p in path)
-    i0, i1 = max(0, int((x0 - X0) / DETAIL_CELL)), min(nx, int((x1 - X0) / DETAIL_CELL) + 2)
-    j0, j1 = max(0, int((z0 - Z0) / DETAIL_CELL)), min(nz, int((z1 - Z0) / DETAIL_CELL) + 2)
-    if i0 < i1 and j0 < j1:
-        m = inside(path, GX[j0:j1, i0:i1], GZ[j0:j1, i0:i1])
-        dens[j0:j1, i0:i1][m] = 1.0
+if WC:
+    LATd, LONd = lat0 - GZ / MZ, lon0 + GX / MX
+    cls = wc_sample(WC, LATd, LONd)
+    built = box(cls == 50, 4)                                  # town: keep street trees out of the 'forest'
+    dens = np.clip(box(cls == 10, 1) * 1.15 - 0.1, 0, 1) * np.clip(1 - built * 3, 0, 1)
+    print(f'  WorldCover: {(cls == 10).mean() * 100:.0f}% trees in the detail area')
+for rings in forest: dens[raster_rings(rings, X0, Z0, DETAIL_CELL, nx, nz)] = 1.0
 off_piste = (diff == 0) & (groom < 0.05)
 glade = (diff >= 4) & (groom < 0.2)          # expert terrain through the trees: sparse, gladed
 dens *= np.where(off_piste, 1.0, np.where(glade, 0.3, 0.0))
@@ -174,10 +249,13 @@ BGX, BGZ = np.meshgrid(bxs, bzs)
 bfor = np.full(BGX.shape, 128, np.uint8)
 cov = (BGX > bx0 + 30) & (BGX < bx1 - 30) & (BGZ > bz0 + 30) & (BGZ < bz1 - 30)
 bfor[cov] = 0
-for t, r in forest:
-    path = [local(nodes[i][0], nodes[i][1]) for i in r]
-    m = inside(path, BGX, BGZ) & cov
-    bfor[m] = 255
+for rings in forest: bfor[raster_rings(rings, bxs[0], bzs[0], BACK_CELL, len(bxs), len(bzs)) & cov] = 255
+if WC:   # tree fraction of each 60 m cell from a 4x4 sample of WorldCover, 0-254 (128 is kept for 'unknown')
+    frac = np.zeros(BGX.shape, np.float32)
+    for oy in (-22.5, -7.5, 7.5, 22.5):
+        for ox in (-22.5, -7.5, 7.5, 22.5):
+            frac += wc_sample(WC, lat0 - (BGZ + oy) / MZ, lon0 + (BGX + ox) / MX) == 10
+    bfor = np.round(frac / 16 * 254).astype(np.uint8); bfor[bfor == 128] = 129
 
 # ------------------------------------------------------------------ lifts
 lift_out = []
@@ -237,12 +315,12 @@ raw = b''.join(b + b'\0' * ((-len(b)) % 4) for b in blobs)
 # the rasters ship as zlib-compressed base64 inside a JSON file (any static host serves .json; the browser
 # inflates them with DecompressionStream)
 import base64, zlib
-json.dump({'size': len(raw), 'zlib': base64.b64encode(zlib.compress(raw, 9)).decode()}, open(os.path.join(OUT, 'cb-rasters.json'), 'w'))
-meta = {'name': 'Crested Butte', 'origin': [lat0, lon0], 'detail': {'x0': X0, 'z0': Z0, 'nx': nx, 'nz': nz, 'cell': DETAIL_CELL, 'hmin': hmin},
+json.dump({'size': len(raw), 'zlib': base64.b64encode(zlib.compress(raw, 9)).decode()}, open(os.path.join(OUT, RID + '-rasters.json'), 'w'))
+meta = {'name': RNAME, 'origin': [lat0, lon0], 'detail': {'x0': X0, 'z0': Z0, 'nx': nx, 'nz': nz, 'cell': DETAIL_CELL, 'hmin': hmin},
         'back': {'x0': -BH, 'z0': -BH, 'nx': len(bxs), 'nz': len(bzs), 'cell': BACK_CELL, 'bmin': bmin},
         'offsets': {'height': offs[0], 'piste': offs[1], 'forest': offs[2], 'back': offs[3], 'backForest': offs[4]},
         'pistes': piste_out, 'lifts': lift_out, 'buildings': build_out,
         'parks': [{'name': t.get('name') or 'Terrain park', 'p': [[round(x, 1), round(z, 1)] for x, z in [local(nodes[i][0], nodes[i][1]) for i in r[:-1]]]} for t, r in parks],
         'credits': 'Elevation: USGS 3DEP via AWS Terrain Tiles. Trails, lifts, forest and buildings: © OpenStreetMap contributors (ODbL).'}
-json.dump(meta, open(os.path.join(OUT, 'cb.json'), 'w'), separators=(',', ':'))
+json.dump(meta, open(os.path.join(OUT, RID + '.json'), 'w'), separators=(',', ':'))
 print('wrote', o, 'bytes of rasters,', len(piste_out), 'pistes,', len(lift_out), 'lifts')
