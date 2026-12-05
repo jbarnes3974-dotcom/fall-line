@@ -57,7 +57,7 @@ button:disabled{background:#8b8f99;cursor:progress}
 #balance i{position:absolute;top:-3px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--mustard);box-shadow:0 0 0 2px var(--cream);left:50%}
 /* touch controls (phones and tablets): steer by dragging on the left, buttons on the right */
 #touch{position:fixed;inset:0;pointer-events:none;display:none;user-select:none;-webkit-user-select:none;touch-action:none}
-.touch.riding #touch{display:block}.touch .keys:not(.tkeys){display:none}.tkeys{display:none}.touch .tkeys{display:grid}.touch #hud .big{font-size:44px}.touch #hint{display:none}
+body:not(.riding) #hud,body:not(.riding) #hint,body:not(.riding) #tally{visibility:hidden}.touch.riding #touch{display:block}.touch .keys:not(.tkeys){display:none}.tkeys{display:none}.touch .tkeys{display:grid}.touch #hud .big{font-size:44px}.touch #hint{display:none}
 #pad{position:absolute;left:0;bottom:0;width:45%;height:55%;pointer-events:auto;touch-action:none}
 #pad .ring{position:absolute;width:132px;height:132px;margin:-66px 0 0 -66px;border-radius:50%;border:2px solid rgba(255,255,255,.55);background:rgba(31,44,69,.18);opacity:0;transition:opacity .15s}
 #pad.on .ring{opacity:1}#pad .knob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:rgba(239,228,204,.9)}
