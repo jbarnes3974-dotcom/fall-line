@@ -304,7 +304,8 @@ function togglePause() {
 }
 if (CB) {   // intro card for the real mountain
   document.body.classList.add('cb'); $('unit').textContent = 'mph';
-  $('introTag').textContent = RESORT.where + ': the real terrain, trails and lifts. To ride a lift, stop beside it at the bottom.';
+  $('introTag').textContent = 'The real terrain, trails and lifts. To ride a lift, stop beside it at the bottom.';
+  $('where').textContent = RESORT.where;
   document.querySelector('#intro .sub').textContent = `Terrain is from USGS elevation data, and trails, lifts and forest are from OpenStreetMap. You start at the top of ${cbs.lifts[cbLift].L.name}. Ski to the bottom of any lift and stop beside it to ride up. Esc opens the trail map and lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. ${RESORT.parks}`;
   document.querySelector('#intro .more summary').textContent = 'Tricks, lifts and more';
   $('credit1').textContent = $('credit2').textContent = CB.meta.credits;
@@ -507,6 +508,10 @@ function tick(dt) {
   // bank a touch with the skier's lean
   camRoll += (clamp(-skier.p.lean * 0.07, -0.06, 0.06) - camRoll) * (1 - Math.exp(-4 * dt));
   camera.position.copy(camPos); camera.up.set(0, 1, 0); camera.lookAt(camLook); camera.rotateZ(camRoll);
+  // on the start screen, look off to the left so the skier stands to the right of the title (which is centred);
+  // after dropping in, swing round behind them over a second or so
+  introYaw = state === 'ready' ? 0.5 : introYaw * Math.exp(-2.5 * dt);
+  if (introYaw > 0.002) camera.rotateY(introYaw);
   // landing jolt: the camera drops with the skier and shakes for a moment
   dip = Math.max(0, dip - dt * 2.2); shake *= Math.exp(-7 * dt);
   camera.position.y -= Math.sin(Math.min(1, dip) * Math.PI) * 0.35;
@@ -641,9 +646,9 @@ function rideChair(dt, inp) {
   skier.obj.position.copy(_seat).sub(_hip);
   cbLiftDist = 0;
   c.ang = clamp(c.ang + (inp.steer || 0) * dt * 1.4, -1.6, 1.6);   // steer to look around
-  $('altline').innerHTML = `<b>${l.L.name}</b> · ${Math.max(0, Math.round((l.length - s) / l.length * l.L.rise * 3.281)).toLocaleString()} ft to the top${c.ff > 6 ? ' · ⏩' : ''}`;
+  $('altline').innerHTML = `<b>${l.L.name}</b>${Math.max(0, Math.round((l.length - s) / l.length * l.L.rise * 3.281)).toLocaleString()} ft to the top${c.ff > 6 ? ' · ⏩' : ''}`;
 }
-let snapChairCamera = false;
+let snapChairCamera = false, introYaw = 0;
 // behind the title card on the real mountain: a slow aerial orbit of Mt. Crested Butte
 let fly = null;
 function flyCamera() {
@@ -657,8 +662,8 @@ function flyCamera() {
   const x = fly.x + Math.sin(a) * R, z = fly.z + Math.cos(a) * R;
   camera.position.set(x, Math.max(fly.top + 120, ground(x, z) + 200), z);
   camera.lookAt(fly.x, fly.low + (fly.top - fly.low) * 0.45, fly.z);
-  // offset the view so the mountain sits right of the title card
-  camera.rotateY(0.28);
+  // tip the view down a little so the summit sits above the title, which is low and centred
+  camera.rotateX(-0.05);
 }
 const _cp = new THREE.Vector3(), _cl = new THREE.Vector3();
 function chairCamera(dt) {
@@ -729,7 +734,7 @@ function drawTrailMap() {
     pi.area ? g.fill() : g.stroke();
   }
   g.globalAlpha = 1; g.setLineDash([]);
-  g.font = '600 11px Barlow, sans-serif'; g.textAlign = 'left';
+  g.font = '500 11px "Inter Tight", sans-serif'; g.textAlign = 'left';
   for (const l of cbs.lifts) {
     const [a, b] = P(l.L.bot.x, l.L.bot.z), [c, e] = P(l.L.top.x, l.L.top.z);
     g.strokeStyle = '#b4442a'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(a, b); g.lineTo(c, e); g.stroke();
@@ -742,7 +747,7 @@ function drawTrailMap() {
   const [px, py] = P(skier.pos.x, skier.pos.z);
   g.fillStyle = '#d9971f'; g.strokeStyle = '#1f2c45'; g.lineWidth = 2.5;
   g.beginPath(); g.arc(px, py, 7, 0, 7); g.fill(); g.stroke();
-  g.fillStyle = '#1f2c45'; g.font = '900 14px "Big Shoulders Display", Impact, sans-serif'; g.fillText('YOU', px + 10, py + 5);
+  g.fillStyle = '#1f2c45'; g.font = '600 13px "Inter Tight", sans-serif'; g.fillText('YOU', px + 10, py + 5);
 }
 function cbHud(dt) {
   if ((cbHudT -= dt) > 0 && dt > 0) return;
@@ -764,7 +769,7 @@ function cbHud(dt) {
     const dist = ld < 1000 ? Math.round(ld / 10) * 10 + ' m' : (ld / 1000).toFixed(1) + ' km';
     to = `<br><span class="lift"><i style="transform:rotate(${deg}deg)">↑</i> ${lift.L.name.replace(/ (Express|Lift|Chair)$/i, '')} lift · ${dist}</span>`;
   }
-  $('altline').innerHTML = (t ? `${t.park ? '<i class="dp"></i>' : DIFF_ICON[t.d]} <b>${t.name}</b> · ` : '') + `${ft.toLocaleString()} ft` + to;
+  $('altline').innerHTML = (t ? `<b>${t.park ? '<i class="dp"></i>' : DIFF_ICON[t.d]} ${t.name}</b>` : '') + `${ft.toLocaleString()} ft` + to;
 }
 
 requestAnimationFrame(frame);
