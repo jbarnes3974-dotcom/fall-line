@@ -357,7 +357,9 @@ window.__game = { get skier() { return skier; }, get cbRun() { return cbRun; }, 
 
 // automatic quality: if frames run slow, draw fewer pixels (then cheaper shadows); if there's headroom, go back up
 const MAX_PR = Math.min(devicePixelRatio, 2);
-let pr = MAX_PR, qT = 0, qN = 0, lowShadows = false;
+// phones and tablets start lower and work up if there's headroom, rather than stuttering while it steps down
+let pr = matchMedia('(pointer: coarse)').matches ? Math.min(MAX_PR, 1.25) : MAX_PR, qT = 0, qN = 0, lowShadows = false, lowDetail = false;
+renderer.setPixelRatio(pr);
 function adaptQuality(raw) {
   if (state !== 'ride' || sim.mult !== 1 || raw > 0.25) return;
   qT += raw; qN++;
@@ -366,6 +368,7 @@ function adaptQuality(raw) {
   if (avg > 1 / 45) {
     if (pr > 0.75) { pr = Math.max(0.75, pr - 0.25); renderer.setPixelRatio(pr); }
     else if (!lowShadows) { lowShadows = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+    else if (cbs && !lowDetail) { lowDetail = true; cbs.lowDetail(); }
   } else if (avg < 1 / 58 && pr < MAX_PR) { pr = Math.min(MAX_PR, pr + 0.25); renderer.setPixelRatio(pr); }
 }
 function frame(now) {

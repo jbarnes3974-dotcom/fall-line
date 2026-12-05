@@ -277,6 +277,8 @@ export function buildCB(scene, R) {
     }
   }
 
+  let treeNearD = 180, treeFarD = 2000;
+  function lowDetail() { treeNearD = 110; treeFarD = 1100; }   // for slow devices: the forest stops sooner
   function update(dt, cam) {
     // distance from the camera to the nearest edge of a chunk, so things right beside you are never the coarse version
     const edge = (cx, cz, half) => Math.hypot(Math.max(0, Math.abs(cam.x - cx) - half), Math.max(0, Math.abs(cam.z - cz) - half));
@@ -286,7 +288,7 @@ export function buildCB(scene, R) {
     }
     for (const f of forest) {
       const dd = edge(f.bx, f.bz, TB / 2);
-      f.near.visible = dd < 180; f.far.visible = dd >= 180 && dd < 2000;
+      f.near.visible = dd < treeNearD; f.far.visible = dd >= treeNearD && dd < treeFarD;
     }
     updateLifts(dt, cam);
   }
@@ -380,5 +382,5 @@ export function buildCB(scene, R) {
     }
   }
 
-  return { update, lifts, signs };
+  return { update, lifts, signs, lowDetail };
 }
