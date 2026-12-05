@@ -1,0 +1,4 @@
+/* Inter Tight and Big Shoulders Display, latin subset, from Google Fonts. Both SIL Open Font License 1.1
+   (free to bundle and ship, including in a paid game). */
+@font-face { font-family: 'Inter Tight'; font-style: normal; font-weight: 100 900; font-display: swap; src: url(InterTight.woff2) format('woff2'); }
+@font-face { font-family: 'Big Shoulders Display'; font-style: normal; font-weight: 100 900; font-display: swap; src: url(BigShouldersDisplay.woff2) format('woff2'); }

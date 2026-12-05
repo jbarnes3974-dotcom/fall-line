@@ -4,8 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fall Line</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@200;300;400;500&family=Big+Shoulders+Display:wght@700;900&display=swap">
+<link rel="stylesheet" href="vendor/fonts/fonts.css">
 <style>
 /* VOICE: quiet and spacious, like the mountain on a still morning (after Alto and Lonely Mountains).
    IDEA: the game is the picture; the interface is thin white type laid on the scenery, nothing boxed in.
@@ -203,8 +202,8 @@ body.riding::after{content:"";position:fixed;inset:0;z-index:1;pointer-events:no
 
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  "three": "./vendor/three/three.module.js",
+  "three/addons/": "./vendor/three/addons/"
 } }
 </script>
 <script type="module" src="js/main.js"></script>
