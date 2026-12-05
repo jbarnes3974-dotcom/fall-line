@@ -237,10 +237,28 @@ export function buildCB(scene, R) {
       if (!R.inside(sx, sz, 10)) continue;
       signs.push({ name, d: best.P.d, x: sx, z: sz, yaw: Math.atan2(-dx / dl, -dz / dl), cell: signs.length });
     }
+    // and a bigger board beside every lift's loading area, facing skiers arriving from up the hill
+    for (const L of R.lifts) {
+      if (signs.length >= COLS * ROWS) break;
+      const sd = new THREE.Vector3(-L.dir.z, 0, L.dir.x), x = L.bot.x + L.dir.x * 6 + sd.x * 10, z = L.bot.z + L.dir.z * 6 + sd.z * 10;   // the side away from the liftie hut
+      signs.push({ name: L.name, lift: true, x, z, yaw: Math.atan2(L.dir.x, L.dir.z), cell: signs.length, w: 3.0 });
+    }
     const paint = () => {
       const g = cv.getContext('2d');
       for (const sg of signs) {
         const x0 = (sg.cell % COLS) * CW, y0 = Math.floor(sg.cell / COLS) * CHh;
+        if (sg.lift) {   // lift boards: navy, the name big, a chair pictogram
+          g.fillStyle = '#1f2c45'; g.fillRect(x0, y0, CW, CHh);
+          g.fillStyle = '#d9971f'; g.fillRect(x0, y0 + CHh - 7, CW, 7);
+          g.strokeStyle = '#efe4cc'; g.lineWidth = 4; g.beginPath();
+          g.moveTo(x0 + 12, y0 + 16); g.lineTo(x0 + 56, y0 + 10); g.moveTo(x0 + 34, y0 + 13); g.lineTo(x0 + 34, y0 + 40);
+          g.moveTo(x0 + 20, y0 + 40); g.lineTo(x0 + 48, y0 + 40); g.lineTo(x0 + 48, y0 + 56); g.moveTo(x0 + 20, y0 + 40); g.lineTo(x0 + 20, y0 + 28); g.stroke();
+          g.fillStyle = '#efe4cc'; g.textBaseline = 'middle';
+          const nm = sg.name.toUpperCase(); let size = 38; g.font = `900 ${size}px ${FONT}`;
+          while (g.measureText(nm).width > CW - 80 && size > 16) { size -= 2; g.font = `900 ${size}px ${FONT}`; }
+          g.fillText(nm, x0 + 68, y0 + CHh / 2);
+          continue;
+        }
         g.fillStyle = '#efe4cc'; g.fillRect(x0, y0, CW, CHh);
         g.fillStyle = '#1f2c45'; g.fillRect(x0, y0, CW, 6); g.fillRect(x0, y0 + CHh - 6, CW, 6);
         // the standard North American difficulty symbols
@@ -258,9 +276,9 @@ export function buildCB(scene, R) {
       atlas.needsUpdate = true;
     };
     paint(); if (document.fonts) document.fonts.ready.then(paint);
-    const W = 1.8, Hh = 0.6, POST = 1.5, boards = [], posts = [];
+    const boards = [], posts = [];
     for (const sg of signs) {
-      const gy = R.ground(sg.x, sg.z);
+      const gy = R.ground(sg.x, sg.z), W = sg.w || 1.8, Hh = W / 3, POST = sg.lift ? 1.8 : 1.5;
       const b = new THREE.PlaneGeometry(W, Hh);
       const u0 = (sg.cell % COLS) / COLS, v1 = 1 - Math.floor(sg.cell / COLS) / ROWS, du = 1 / COLS, dv = 1 / ROWS, uv = b.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * du, v1 - dv + uv.getY(i) * dv);
