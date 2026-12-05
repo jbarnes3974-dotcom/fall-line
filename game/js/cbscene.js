@@ -83,7 +83,8 @@ export function buildCB(scene, R) {
       const k = j * b.nx + i, x = b.x0 + i * b.cell, z = b.z0 + j * b.cell;
       let y = R.B[k];
       // under the detailed terrain, sink the backdrop out of the way
-      if (R.inside(x, z, -b.cell)) y -= 2.5;
+      // (well inside, sink it far: on steep convex slopes the coarse 60 m surface rises metres above the 8 m one)
+      if (R.inside(x, z, b.cell * 1.05)) y -= 80; else if (R.inside(x, z, -b.cell)) y -= 2.5;
       pos.set([x, y, z], k * 3);
       const gx = (R.B[Math.min(k + 1, n - 1)] - R.B[Math.max(k - 1, 0)]) / (2 * b.cell), gz = (R.B[Math.min(k + b.nx, n - 1)] - R.B[Math.max(k - b.nx, 0)]) / (2 * b.cell);
       const ny = 1 / Math.hypot(gx, 1, gz), elev = R.B[k] + d.hmin;
@@ -299,7 +300,48 @@ export function buildCB(scene, R) {
 
   let treeNearD = 180, treeFarD = 2000;
   function lowDetail() { treeNearD = 110; treeFarD = 1100; }   // for slow devices: the forest stops sooner
+  // ---------------------------------------------- moguls: a fine (0.5 m) mesh of the bumps around you, rebuilt
+  // as you move; drawn only over the bumps, just above the terrain (which runs flat underneath)
+  const BS = 0.5, BH = 48, bn = Math.round(2 * BH / BS) + 1;
+  const bgeo = new THREE.BufferGeometry();
+  const battr = (name, size) => { const a = new THREE.BufferAttribute(new Float32Array(bn * bn * size), size); a.setUsage(THREE.DynamicDrawUsage); bgeo.setAttribute(name, a); return a; };
+  const bP = battr('position', 3), bN = battr('normal', 3), bC = battr('color', 3), bU = battr('uv', 2), bPi = battr('piste', 2); battr('canopy', 1);
+  const bIdx = new THREE.BufferAttribute(new Uint32Array((bn - 1) * (bn - 1) * 6), 1); bIdx.setUsage(THREE.DynamicDrawUsage); bgeo.setIndex(bIdx);
+  const bmat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, bumpMap: tex, bumpScale: 0.6, map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  snowShader(bmat);
+  const bmesh = new THREE.Mesh(bgeo, bmat); bmesh.receiveShadow = true; bmesh.frustumCulled = false; bmesh.visible = false;
+  group.add(bmesh);
+  let bcx = 1e9, bcz = 1e9;
+  const bamp = new Float32Array(bn * bn);
+  function updateBumps(cam) {
+    if (!R.bumps || Math.hypot(cam.x - bcx, cam.z - bcz) < 10) return;
+    bcx = Math.round(cam.x / BS) * BS; bcz = Math.round(cam.z / BS) * BS;
+    let any = false;
+    for (let j = 0; j < bn; j++) for (let i = 0; i < bn; i++) {
+      const k = j * bn + i, x = bcx - BH + i * BS, z = bcz - BH + j * BS;
+      const m = R.bumpAt(x, z), y = R.ground(x, z) + (m ? m[0] : 0);
+      bamp[k] = m ? 1 : 0; if (m) any = true;
+      bP.setXYZ(k, x, y, z);
+      // the terrain's own slope over 3 m plus the bump's
+      const e = 3, gx = (R.ground(x + e, z) - R.ground(x - e, z)) / (2 * e) + (m ? m[1] : 0), gz = (R.ground(x, z + e) - R.ground(x, z - e)) / (2 * e) + (m ? m[2] : 0);
+      const inv = 1 / Math.hypot(gx, 1, gz); bN.setXYZ(k, -gx * inv, inv, -gz * inv);
+      const g = R.sample(R.groom, x, z), sh = m ? 1 - 0.06 * (1 - Math.min(1, m[0] / 0.6)) : 1;   // scraped troughs a touch greyer
+      col.copy(softC).lerp(groomC, g).multiplyScalar(sh); bC.setXYZ(k, col.r, col.g, col.b);
+      bU.setXY(k, x / 6, z / 6); bPi.setXY(k, 0, x);
+    }
+    let p = 0;
+    if (any) for (let j = 0; j < bn - 1; j++) for (let i = 0; i < bn - 1; i++) {
+      const a = j * bn + i;
+      if (!(bamp[a] || bamp[a + 1] || bamp[a + bn] || bamp[a + bn + 1])) continue;
+      bIdx.array[p++] = a; bIdx.array[p++] = a + bn; bIdx.array[p++] = a + 1;
+      bIdx.array[p++] = a + 1; bIdx.array[p++] = a + bn; bIdx.array[p++] = a + bn + 1;
+    }
+    bgeo.setDrawRange(0, p); bmesh.visible = p > 0;
+    for (const a of [bP, bN, bC, bU, bPi]) a.needsUpdate = true;
+    bIdx.needsUpdate = true;
+  }
   function update(dt, cam) {
+    updateBumps(cam);
     // distance from the camera to the nearest edge of a chunk, so things right beside you are never the coarse version
     const edge = (cx, cz, half) => Math.hypot(Math.max(0, Math.abs(cam.x - cx) - half), Math.max(0, Math.abs(cam.z - cz) - half));
     for (const ch of chunks) {

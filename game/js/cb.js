@@ -20,6 +20,14 @@ export async function loadCB(onProgress, id = 'cb') {
   return new Resort(meta, buf.buffer);
 }
 
+const MW = 2 * Math.PI / (4.5 * Math.SQRT2);
+function mogul(x, z) {   // 0..1
+  const wx = x + 1.6 * Math.sin(z * 0.043 + Math.sin(x * 0.031)), wz = z + 1.6 * Math.sin(x * 0.047 + Math.sin(z * 0.029));
+  const a = (wx + wz) * MW, b = (wx - wz) * MW;
+  const vary = 0.78 + 0.22 * Math.sin(x * 0.21 + z * 0.13) * Math.sin(z * 0.17 - x * 0.07);
+  return (0.5 + 0.5 * Math.cos(a)) * (0.5 + 0.5 * Math.cos(b)) * vary;
+}
+
 class Resort {
   constructor(meta, buf) {
     this.meta = meta;
@@ -30,6 +38,7 @@ class Resort {
     this.groom = new Float32Array(n); this.diff = new Uint8Array(n);
     for (let i = 0; i < n; i++) { this.groom[i] = pr[i * 2] / 255; this.diff[i] = pr[i * 2 + 1]; }
     this.forest = new Uint8Array(buf, meta.offsets.forest, n);
+    this.bumps = meta.offsets.bumps != null ? new Uint8Array(buf, meta.offsets.bumps, n) : null;   // mogul amplitude
     const b = this.b = meta.back, bq = new Uint16Array(buf, meta.offsets.back, b.nx * b.nz);
     this.backForest = meta.offsets.backForest != null ? new Uint8Array(buf, meta.offsets.backForest, b.nx * b.nz) : null;
     this.B = new Float32Array(b.nx * b.nz); for (let i = 0; i < this.B.length; i++) this.B[i] = bq[i] / 10 + b.bmin - d.hmin;
@@ -67,7 +76,17 @@ class Resort {
   }
   // groomed trails are firm; everything else is ungroomed snow that slows and sinks you (less than the
   // bottomless powder off the practice hill, because in-bounds snow is skied in)
-  powderAt(x, z) { return (1 - this.sample(this.groom, x, z)) * 0.75; }
+  // (a bump run is skied-in snow: firm, barely any sink)
+  powderAt(x, z) { return (1 - this.sample(this.groom, x, z)) * 0.75 * (this.bumps ? 1 - 0.75 * this.sample(this.bumps, x, z) / 255 : 1); }
+  // moguls on bump runs and ungroomed steeps: staggered bumps ~4.5 m apart and up to ~0.9 m tall, the lattice
+  // gently warped so the lines wander like real ones. [height, dh/dx, dh/dz], or null where there are none.
+  bumpAt(x, z) {
+    if (!this.bumps) return null;
+    const amp = this.sample(this.bumps, x, z) / 255;
+    if (amp < 0.01) return null;
+    const A = 0.9 * amp, e = 0.12;
+    return [A * mogul(x, z), A * (mogul(x + e, z) - mogul(x - e, z)) / (2 * e), A * (mogul(x, z + e) - mogul(x, z - e)) / (2 * e)];
+  }
   inside(x, z, m = 0) { return x > this.x0 + m && x < this.x1 - m && z > this.z0 + m && z < this.z1 - m; }
 
   // ------------------------------------------------ lifts

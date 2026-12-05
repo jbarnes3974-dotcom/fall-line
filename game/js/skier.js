@@ -407,7 +407,7 @@ export class Skier {
   }
 
   crash(reason) {
-    this.mode = 'crash'; this.crashT = 0; this.crashKeyHeld = true;
+    this.mode = 'crash'; this.crashT = 0; this.crashKeyHeld = true; this.crashReason = reason;
     this.tumble.set((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 10);
     this.events.push({ type: 'crash', reason });
   }

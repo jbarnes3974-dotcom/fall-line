@@ -263,8 +263,8 @@ export function powderAt(x, z) {
 }
 export function ground(x, z) {
   if (CB) {   // the real mountain, plus its park features
-    const k = kickerAt(x, z), r = k ? null : rampAt(x, z);
-    return CB.ground(x, z) + (k ? jumpShape(k[0], k[1])[0] : 0) + (r ? r[0] : 0);
+    const k = kickerAt(x, z), r = k ? null : rampAt(x, z), m = k || r ? null : CB.bumpAt(x, z);
+    return CB.ground(x, z) + (k ? jumpShape(k[0], k[1])[0] : 0) + (r ? r[0] : 0) + (m ? m[0] : 0);
   }
   const k = kickerAt(x, z);
   const r = k ? null : rampAt(x, z);
@@ -275,11 +275,12 @@ const _n = new THREE.Vector3();
 export function normal(x, z, out = _n) {
   if (CB) {
     CB.normal(x, z, out);
-    const k = kickerAt(x, z), r = k ? null : rampAt(x, z);
-    if (!k && !r) return out;
+    const k = kickerAt(x, z), r = k ? null : rampAt(x, z), m = k || r ? null : CB.bumpAt(x, z);
+    if (!k && !r && !m) return out;
     let gx = -out.x / out.y, gz = -out.z / out.y;
     if (k) { const d = jumpShape(k[0], k[1])[1]; gx += d * k[0].ux; gz += d * k[0].uz; }
-    else { gx += r[1] * r[2].ux; gz += r[1] * r[2].uz; }
+    else if (r) { gx += r[1] * r[2].ux; gz += r[1] * r[2].uz; }
+    else { gx += m[1]; gz += m[2]; }
     return out.set(-gx, 1, -gz).normalize();
   }
   const e = 0.6;

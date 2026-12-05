@@ -11,6 +11,7 @@ Output frame: metres, x = east, z = south (so -z is north), y = elevation above 
     piste raster    uint8 pairs (groomed amount 0-255, difficulty 0-5), same grid
     forest raster   uint8 (tree density 0-255), same grid
     backdrop        uint16 (decimetres above bmin), bnx*bnz, cell BACK_CELL m
+    moguls          uint8 (bump amplitude 0-255), detail grid, last
     backdrop forest uint8 (tree fraction 0-254 from WorldCover, or OSM 255/0; 128 = unknown), bnx*bnz
 usage: python3 tools/build_cb.py path/to/cb.osm [id] [name]   (id defaults to cb: writes data/<id>.json, <id>-rasters.json)
 """
@@ -135,10 +136,10 @@ B = sample_grid(11, bxs, bzs)
 bmin = float(np.floor(B.min()))
 
 # ------------------------------------------------------------------ piste raster
-groom = np.zeros((nz, nx), np.float32); diff = np.zeros((nz, nx), np.uint8)
+groom = np.zeros((nz, nx), np.float32); diff = np.zeros((nz, nx), np.uint8); bumps = np.zeros((nz, nx), np.float32)
 GX, GZ = np.meshgrid(xs, zs)
 
-def paint_line(path, width, d, groomed):
+def paint_line(path, width, d, groomed, bump=0.0):
     half = width / 2
     for (ax, az), (bx, bz) in zip(path[:-1], path[1:]):
         x0, x1 = min(ax, bx) - half - 8, max(ax, bx) + half + 8
@@ -155,6 +156,8 @@ def paint_line(path, width, d, groomed):
         on = dist < half + 2
         dsub[on & ((dsub == 0) | (dsub > d))] = d          # where trails overlap, the easier one wins (it's what's groomed)
         np.maximum(sub, amt, out=sub)
+        if bump:
+            bs = bumps[j0:j1, i0:i1]; np.maximum(bs, np.clip((half + 2 - dist) / 6, 0, 1) * bump, out=bs)
 
 def inside(poly, px, pz):
     res = np.zeros(px.shape, bool); n = len(poly)
@@ -168,8 +171,11 @@ piste_out = []
 for t, r in pistes:
     d = DIFF.get(t.get('piste:difficulty'), 2)
     path = [local(nodes[i][0], nodes[i][1]) for i in r]
-    back = t.get('piste:grooming') == 'backcountry' or d >= 4
-    groomed = 0.15 if back else 1.0     # experts' terrain and hike-to is left ungroomed
+    gt = t.get('piste:grooming')
+    back = gt in ('backcountry', 'mogul', 'no') or d >= 4
+    groomed = 0.15 if back else 1.0     # experts' terrain, mogul runs and hike-to are left ungroomed
+    # moguls: where OSM says so, and on ungroomed steep terrain (skied-in snow on a black bumps up)
+    bump = 1.0 if gt == 'mogul' else 0.0 if gt == 'classic' else 0.8 if d >= 4 else 0.45 if d == 3 else 0.0
     name = t.get('piste:name') or t.get('name') or ''
     if t.get('area') == 'yes' and r[0] == r[-1]:
         x0, x1 = min(p[0] for p in path), max(p[0] for p in path); z0, z1 = min(p[1] for p in path), max(p[1] for p in path)
@@ -179,8 +185,9 @@ for t, r in pistes:
             m = inside(path, GX[j0:j1, i0:i1], GZ[j0:j1, i0:i1])
             sub = groom[j0:j1, i0:i1]; sub[m] = np.maximum(sub[m], groomed)
             dsub = diff[j0:j1, i0:i1]; dsub[m & ((dsub == 0) | (dsub > d))] = d
+            if bump: bs = bumps[j0:j1, i0:i1]; bs[m] = np.maximum(bs[m], bump)
     else:
-        paint_line(path, WIDTH[d], d, groomed)
+        paint_line(path, WIDTH[d], d, groomed, bump)
     piste_out.append({'name': name, 'd': d, 'area': t.get('area') == 'yes', 'groomed': not back, 'park': t.get('piste:type') == 'snow_park',
                       'p': [[round(x, 1), round(z, 1)] for x, z in path]})
 
@@ -308,7 +315,10 @@ hq = np.clip(np.round((H - hmin) * 10), 0, 65535).astype('<u2')
 bq = np.clip(np.round((B - bmin) * 10), 0, 65535).astype('<u2')
 pr = np.stack([np.round(groom * 255).astype(np.uint8), diff], axis=-1)
 fr = np.round(dens * 255).astype(np.uint8)
-blobs = [hq.tobytes(), pr.tobytes(), fr.tobytes(), bq.tobytes(), bfor.tobytes()]
+bumps *= np.clip(1 - groom, 0, 1)                   # a groomed trail crossing a bump run flattens it
+bu = np.round(np.clip(bumps, 0, 1) * 255).astype(np.uint8)
+print(f'  moguls on {(bu > 64).mean() * 100:.1f}% of the detail area')
+blobs = [hq.tobytes(), pr.tobytes(), fr.tobytes(), bq.tobytes(), bfor.tobytes(), bu.tobytes()]
 offs, o = [], 0
 for b in blobs: offs.append(o); o += len(b); o += (-o) % 4
 raw = b''.join(b + b'\0' * ((-len(b)) % 4) for b in blobs)
@@ -318,7 +328,7 @@ import base64, zlib
 json.dump({'size': len(raw), 'zlib': base64.b64encode(zlib.compress(raw, 9)).decode()}, open(os.path.join(OUT, RID + '-rasters.json'), 'w'))
 meta = {'name': RNAME, 'origin': [lat0, lon0], 'detail': {'x0': X0, 'z0': Z0, 'nx': nx, 'nz': nz, 'cell': DETAIL_CELL, 'hmin': hmin},
         'back': {'x0': -BH, 'z0': -BH, 'nx': len(bxs), 'nz': len(bzs), 'cell': BACK_CELL, 'bmin': bmin},
-        'offsets': {'height': offs[0], 'piste': offs[1], 'forest': offs[2], 'back': offs[3], 'backForest': offs[4]},
+        'offsets': {'height': offs[0], 'piste': offs[1], 'forest': offs[2], 'back': offs[3], 'backForest': offs[4], 'bumps': offs[5]},
         'pistes': piste_out, 'lifts': lift_out, 'buildings': build_out,
         'parks': [{'name': t.get('name') or 'Terrain park', 'p': [[round(x, 1), round(z, 1)] for x, z in [local(nodes[i][0], nodes[i][1]) for i in r[:-1]]]} for t, r in parks],
         'credits': 'Elevation: USGS 3DEP via AWS Terrain Tiles. Trails, lifts and buildings: © OpenStreetMap contributors (ODbL). Tree cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (CC BY 4.0) and OpenStreetMap.'}
