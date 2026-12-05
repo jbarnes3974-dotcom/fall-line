@@ -307,14 +307,15 @@ function togglePause() {
 }
 if (CB) {   // intro card for the real mountain
   document.body.classList.add('cb'); $('unit').textContent = 'mph';
-  $('introTag').textContent = 'The real terrain, trails and lifts. To ride a lift, stop beside it at the bottom.';
+  const orig = RESORT.id === 'kestrel';   // our own resort, on real ground
+  $('introTag').textContent = orig ? 'Our own resort on a real Colorado mountainside. To ride a lift, stop beside it at the bottom.' : 'The real terrain, trails and lifts. To ride a lift, stop beside it at the bottom.';
   $('where').textContent = RESORT.where;
-  document.querySelector('#intro .sub').textContent = `Terrain is from USGS elevation data, and trails, lifts and forest are from OpenStreetMap. You start at the top of ${cbs.lifts[cbLift].L.name}. Ski to the bottom of any lift and stop beside it to ride up. Esc opens the trail map and lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. ${RESORT.parks}`;
+  document.querySelector('#intro .sub').textContent = `${orig ? 'Kestrel Ridge is made up: the ground is a real, undeveloped Colorado mountainside (USGS elevation data), and the trails, lifts, forest and village were designed for this game.' : 'Terrain is from USGS elevation data, and trails, lifts and forest are from OpenStreetMap.'} You start at the top of ${cbs.lifts[cbLift].L.name}. Ski to the bottom of any lift and stop beside it to ride up. Esc opens the trail map and lets you jump to the top of any lift. Groomed trails are fast; everything off them is ungroomed and slower. ${RESORT.parks}`;
   document.querySelector('#intro .more summary').textContent = 'Tricks, lifts and more';
   $('credit1').textContent = $('credit2').textContent = CB.meta.credits;
-  document.title = `Fall Line: ${RESORT.name} (beta)`; $('tmap').setAttribute('aria-label', `Trail map of ${RESORT.name} with your position`);
+  document.title = `Fall Line: ${RESORT.name}${orig ? '' : ' (beta)'}`; $('tmap').setAttribute('aria-label', `Trail map of ${RESORT.name} with your position`);
 }
-$(CB ? (RESORT.id === 'cb' ? 'mapCB' : 'mapAspen') : 'mapPractice').classList.add('on');
+$(CB ? ({ cb: 'mapCB', aspen: 'mapAspen', kestrel: 'mapKestrel' }[RESORT.id]) : 'mapPractice').classList.add('on');
 $('go').addEventListener('click', start);
 $('resume').addEventListener('click', start);
 // drop-in points: skip straight to a part of the hill

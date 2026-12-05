@@ -7,6 +7,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // loads here, before anything else runs, and the physics functions below hand off to it. (The name CB stuck
 // from when Crested Butte was the only one: it means "the real resort", whichever it is.)
 export const RESORTS = {
+  kestrel: { id: 'kestrel', name: 'Kestrel Ridge', where: 'Kestrel Ridge · an original mountain', start: /kestrel/i,
+    parks: 'Ptarmigan Park, halfway down Ptarmigan off the top of the gondola, has jumps, boxes and rails: drop in from the pause menu.' },
   cb: { id: 'cb', name: 'Crested Butte', where: 'Crested Butte, Colorado', start: /silver queen/i,
     parks: 'The three real terrain parks (Smith Hill, Ten Peaks, Lower Keystone) have jumps, boxes and rails: drop in from the pause menu.' },
   aspen: { id: 'aspen', name: 'Aspen Mountain', where: 'Aspen Mountain (Ajax), Colorado', start: /silver queen/i,
